@@ -1,0 +1,42 @@
+const SERVER_URL = 'http://localhost:3000';
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === 'scoreText') {
+    // Layer 1: call /score endpoint for ML-based detection
+    fetch(`${SERVER_URL}/score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: request.text })
+    })
+      .then(r => r.json())
+      .then(data => {
+        sendResponse({
+          detectionType: data.detectionType, // 'toxicity', 'misinformation', 'both', null
+          message: data.message
+        });
+      })
+      .catch(err => {
+        console.error('[Background] /score call failed:', err);
+        sendResponse({ detectionType: null });
+      });
+
+    return true; // keep port open for async response
+  }
+
+  if (request.action === 'fetchVerdict') {
+    // Layer 2: call /verdict endpoint for Ollama reasoning
+    fetch(`${SERVER_URL}/verdict`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: request.text })
+    })
+      .then(r => r.json())
+      .then(data => sendResponse({ verdict: data.verdict }))
+      .catch(err => {
+        console.error('[Background] /verdict call failed:', err);
+        sendResponse({ verdict: null });
+      });
+
+    return true;
+  }
+});

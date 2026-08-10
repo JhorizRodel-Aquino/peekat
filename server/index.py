@@ -1,0 +1,180 @@
+from flask import Flask, request, jsonify
+from detoxify import Detoxify
+from transformers import pipeline
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+app = Flask(__name__)
+
+# Load models on startup
+print("[Social Guard Server] Loading Detoxify model...")
+detoxify = Detoxify('multilingual', device='cpu')
+
+print("[Social Guard Server] Loading fake-news-bert model...")
+fake_news_classifier = pipeline(
+    "text-classification",
+    model="dhruvpal/fake-news-bert",
+    device=-1  # CPU (use 0 for GPU if available)
+)
+
+# CORS
+@app.after_request
+def add_cors_headers(response):
+    response.headers['Access-Control-Allow-Origin'] = '*'
+    response.headers['Access-Control-Allow-Headers'] = 'Content-Type'
+    return response
+
+@app.route('/test', methods=['POST', 'OPTIONS'])
+def test():
+    if request.method == 'OPTIONS':
+        return '', 204
+
+    data = request.get_json()
+    message = data.get('message', '')
+
+    if not message:
+        return jsonify({'error': 'No message provided'})
+
+    message = message[:500]
+
+    try:
+        detox_result = detoxify.predict(message)
+
+        toxicity_score = float(detox_result.get('toxicity', 0))
+
+        # Only run fake-news-bert on longer messages (misinformation needs context)
+        word_count = len(message.split())
+        if word_count > 10:
+            fake_news_result = fake_news_classifier(message)[0]
+            misinformation_prob = float(fake_news_result['score']) if fake_news_result['label'] == 'LABEL_1' else 1 - float(fake_news_result['score'])
+        else:
+            misinformation_prob = 0
+
+        return jsonify({
+            'message': message,
+            'toxicity': round(toxicity_score, 3),
+            'misinformation': round(misinformation_prob, 3),
+            'toxicity_threshold': 0.6,
+            'misinformation_threshold': 0.5,
+            'flagged_toxicity': bool(toxicity_score > 0.6),
+            'flagged_misinformation': bool(misinformation_prob > 0.5)
+        })
+
+    except Exception as e:
+        print(f"[Error] /test failed: {e}")
+        return jsonify({'error': str(e)})
+
+@app.route('/score', methods=['POST', 'OPTIONS'])
+def score():
+    if request.method == 'OPTIONS':
+        return '', 204
+
+    data = request.get_json()
+    text = data.get('text', '')
+
+    if not text:
+        return jsonify({'detectionType': None, 'message': 'No text provided'})
+
+    # Limit text length for performance
+    text = text[:500]
+
+    # Run both models in parallel
+    try:
+        # Detoxify scores
+        detox_result = detoxify.predict(text)
+        toxicity_score = float(detox_result.get('toxicity', 0))
+
+        # Only run fake-news-bert on longer text
+        word_count = len(text.split())
+        if word_count > 10:
+            fake_news_result = fake_news_classifier(text)[0]
+            misinformation_prob = float(fake_news_result['score']) if fake_news_result['label'] == 'LABEL_1' else 1 - float(fake_news_result['score'])
+        else:
+            misinformation_prob = 0
+
+        # Thresholds
+        toxicity_detected = toxicity_score > 0.6
+        misinformation_detected = misinformation_prob > 0.5
+
+        if toxicity_detected and misinformation_detected:
+            detection_type = 'both'
+            message = f"High toxicity ({toxicity_score:.0%}) + Misinformation risk ({misinformation_prob:.0%})"
+        elif toxicity_detected:
+            detection_type = 'toxicity'
+            message = f"Toxicity detected ({toxicity_score:.0%})"
+        elif misinformation_detected:
+            detection_type = 'misinformation'
+            message = f"Potential misinformation ({misinformation_prob:.0%})"
+        else:
+            detection_type = None
+            message = ''
+
+        return jsonify({
+            'detectionType': detection_type,
+            'message': message,
+            'toxicity': toxicity_score,
+            'misinformation': misinformation_prob
+        })
+
+    except Exception as e:
+        print(f"[Error] /score failed: {e}")
+        return jsonify({'detectionType': None, 'message': f'Error: {str(e)}'})
+
+@app.route('/verdict', methods=['POST', 'OPTIONS'])
+def verdict():
+    if request.method == 'OPTIONS':
+        return '', 204
+
+    data = request.get_json()
+    text = data.get('text', '')
+
+    if not text:
+        return jsonify({'verdict': 'No text provided'})
+
+    try:
+        import requests
+
+        # Call Ollama cloud
+        ollama_url = os.getenv('OLLAMA_CLOUD_URL', 'https://ollama.com/api/chat')
+        ollama_key = os.getenv('OLLAMA_API_KEY', '')
+
+        prompt = f"""Analyze this social media text. Respond in exactly 3 sentences:
+1. Claim: What does the text claim?
+2. Finding: What did you find about this claim?
+3. Verdict: Is it true, false, or unverifiable?
+
+Text: "{text[:300]}"
+
+Response:"""
+
+        headers = {'Content-Type': 'application/json'}
+        if ollama_key:
+            headers['Authorization'] = f'Bearer {ollama_key}'
+
+        response = requests.post(
+            ollama_url,
+            json={
+                'model': 'gpt-oss:120b',
+                'messages': [{'role': 'user', 'content': prompt}],
+                'stream': False
+            },
+            headers=headers,
+            timeout=15
+        )
+
+        if response.status_code == 200:
+            verdict_text = response.json().get('message', {}).get('content', 'Unable to analyze').strip()
+            return jsonify({'verdict': verdict_text})
+        else:
+            return jsonify({'verdict': f'Service error (HTTP {response.status_code})'})
+
+    except Exception as e:
+        print(f"[Error] /verdict failed: {e}")
+        return jsonify({'verdict': f'Error: {str(e)}'})
+
+if __name__ == '__main__':
+    port = int(os.getenv('PORT', 3000))
+    print(f"[Social Guard Server] Starting on http://localhost:{port}")
+    app.run(debug=False, host='localhost', port=port)

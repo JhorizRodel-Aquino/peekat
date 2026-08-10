@@ -1,0 +1,5 @@
+server/node_modules/
+server/.env
+.DS_Store
+*.log
+test_scanner.js

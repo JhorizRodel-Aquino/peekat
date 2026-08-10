@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body {
+      width: 300px;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #f5f5f5;
+      margin: 0;
+    }
+    h2 {
+      color: #FF6B6B;
+      margin-top: 0;
+    }
+    .setting {
+      margin-bottom: 12px;
+    }
+    label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      color: #333;
+      font-size: 14px;
+    }
+    input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      cursor: pointer;
+    }
+    .info {
+      font-size: 12px;
+      color: #666;
+      margin-top: 12px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <h2>Social Guard</h2>
+  <div class="setting">
+    <label>
+      <input type="checkbox" id="enable-toggle" checked>
+      Extension active
+    </label>
+  </div>
+  <div class="info">
+    ✓ Scans posts as you scroll<br>
+    ✓ Alerts on suspicious content<br>
+    ✓ AI analysis on "Learn more"
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

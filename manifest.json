@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Peekat",
+  "version": "1.0.0",
+  "description": "Alert on suspicious posts and messages while scrolling",
+  "permissions": [
+    "scripting",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content-scripts/mascot.js", "content-scripts/generic-scraper.js"],
+      "run_at": "document_end",
+      "all_frames": false
+    }
+  ],
+  "action": {
+    "default_popup": "popup/popup.html"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["mascot/sprites/*"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
