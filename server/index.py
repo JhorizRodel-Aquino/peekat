@@ -1,10 +1,34 @@
 from flask import Flask, request, jsonify
+import detoxify.detoxify as _detoxify_internal
 from detoxify import Detoxify
 from transformers import pipeline
 import os
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# Newer transformers versions no longer support detoxify's old trick of
+# building the model from a bare config (pretrained_model_name_or_path=None)
+# and loading weights from a local state_dict on top - it now tries to
+# resolve "None" as a repo id on the Hub and fails. Point it at the real
+# base-model id instead; the provided state_dict still overrides the
+# downloaded weights, so the actual detoxify checkpoint is what gets used.
+def _get_model_and_tokenizer(model_type, model_name, tokenizer_name, num_classes, state_dict, huggingface_config_path=None):
+    import transformers as _transformers
+    model_class = getattr(_transformers, model_name)
+    model = model_class.from_pretrained(
+        huggingface_config_path or model_type,
+        num_labels=num_classes,
+        state_dict=state_dict,
+        local_files_only=huggingface_config_path is not None,
+    )
+    tokenizer = getattr(_transformers, tokenizer_name).from_pretrained(
+        huggingface_config_path or model_type,
+        local_files_only=huggingface_config_path is not None,
+    )
+    return model, tokenizer
+
+_detoxify_internal.get_model_and_tokenizer = _get_model_and_tokenizer
 
 app = Flask(__name__)
 
