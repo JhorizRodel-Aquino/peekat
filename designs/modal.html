@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Itim&family=Anek+Tamil:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            overflow: scroll;
+            font-family: 'Anek Tamil', sans-serif;
+        }
+
+        .modal {
+            max-height: 100%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: #fff;
+            border-radius: 8px;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+            width: 600px;
+            max-width: 90%;
+        }
+        
+        .modal-header {
+            background-color: #173B6C;
+            padding: 15px 25px;
+            border-radius: 15px 15px 0 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            position: relative;
+        }
+
+        .modal-header span {
+            color: #FF9F1C;
+            font-weight: bold;
+            font-family: 'Itim', cursive;
+            font-size: 22px;
+            font-weight:500;
+        }
+
+        .modal-header button {
+            position: absolute;
+            right: 15px;
+            top: 50%;
+            transform: translateY(-50%);
+            border-radius: 100%;
+            aspect-ratio: 1/1;
+            background-color: #415471;
+            border: none;
+            color: #fff;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 7px;
+        }
+
+        .modal-header button svg {
+            width: 12px;
+            height: 12px;
+        }
+
+        .modal-content {
+            padding: 35px 25px;
+            display: flex;
+            flex-direction: column;
+            gap: 30px;
+        }
+
+        .content-section {
+            background-color: #F9F9F9;
+            padding: 15px;
+            opacity: 0.7;
+            border: 1px solid #F1F1F1;
+            border-radius: 15px;
+            font-weight: 500;
+            backdrop-filter: blur(8px);
+        }
+
+        .content-section span {
+            font-weight: bold;
+            font-size: 16px;
+        }
+
+        .content-section span.claim {
+            color: #173B6C;
+        }
+
+        .content-section span.finding {
+            color: #FF9F1C;
+        }
+
+        .content-section p {
+            font-size: 15px;
+            margin: 5px 0 0 0;
+        }
+
+        .modal-footer {
+            padding: 15px 25px;
+            border-radius: 0 0 15px 15px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .modal-footer small {
+            font-size: 12px;
+            color: #686868;
+            font-style: italic;
+        }
+
+        .btn {
+            background-color: #173B6C;
+            color: #fff;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 10px;
+            cursor: pointer;
+            font-family: 'Itim', cursive;
+        }
+
+        .modal-footer-bg {
+            width: 100%;
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            z-index: -1;
+        }
+
+    </style>
+</head>
+<body>
+    <div class="modal">
+        <header class="modal-header">
+            <span>Possible Misinformation</span>
+            <button id="close-modal">
+                <svg viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+                       <path d="M0.180146 13.1643C-0.0599903 12.9242 -0.0599903 12.5349 0.180146 12.2947L5.37155 7.10332C5.61169 6.86318 5.61169 6.47387 5.37155 6.23374L0.180146 1.04233C-0.0529298 0.801052 -0.049497 0.417282 0.187585 0.180222C0.42486 -0.0570535 0.808435 -0.0604862 1.04969 0.172592L6.2411 5.36497C6.58671 5.71116 6.7807 6.18016 6.7807 6.66942C6.7807 7.15848 6.58672 7.62767 6.2411 7.97386L1.04969 13.1653H1.0495C0.809177 13.4052 0.419864 13.4048 0.179923 13.1647L0.180146 13.1643Z" fill="white"></path>
+    <path d="M13.3813 13.1643C13.6214 12.9242 13.6214 12.5349 13.3813 12.2947L8.18985 7.10332C7.94971 6.86318 7.94971 6.47387 8.18985 6.23374L13.3813 1.04233C13.6143 0.801052 13.6109 0.417282 13.3738 0.180222C13.1365 -0.0570535 12.753 -0.0604862 12.5117 0.172592L7.3203 5.36497C6.97469 5.71116 6.7807 6.18016 6.7807 6.66942C6.7807 7.15848 6.97468 7.62767 7.3203 7.97386L12.5117 13.1653H12.5119C12.7522 13.4052 13.1415 13.4048 13.3815 13.1647L13.3813 13.1643Z" fill="white"></path>
+                </svg>
+            </button>
+        </header>
+
+        <article class="modal-content">
+            <section class="content-section">
+                <span class="claim">CLAIM</span>
+                <p>
+                    The post asserts that the author forced themselves to engage in extra self‑care after a shower and found the experience “weird but nice.” Finding: This is a purely personal, anecdotal statement with no external evidence or data to substantiate it. The post asserts that the author forced themselves to engage in extra self‑care after a shower and found the experience “weird but nice.” Finding: This is a purely personal, anecdotal statement with no external evidence or data to substantiate it 
+                </p>
+            </section>
+            <section class="content-section">
+                <span class="finding">FINDING</span>
+                <p>
+                    The post asserts that the author forced themselves to engage in extra self‑care after a shower and found the experience “weird but nice.” Finding: This is a purely personal, anecdotal statement with no external evidence or data to substantiate it. The post asserts that the author forced themselves to engage in extra self‑care after a shower and found the experience “weird but nice.” Finding: This is a purely personal, anecdotal statement with no external evidence or data to substantiate it 
+                </p>
+            </section>
+        </article>
+
+        <footer class="modal-footer">
+            <small>AI-generated — verify independently</small>
+            <button id="okBtn" class="btn">Got It!</button>
+        </footer>
+
+        <img class="modal-footer-bg" src="../assets/footer-design.png">
+    </div>
+</body>
+</html>

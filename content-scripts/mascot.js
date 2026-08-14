@@ -7,18 +7,59 @@ class Mascot {
     this.flaggedElements = new Set();
     this.currentFlaggedText = '';
     this.currentVerdict = '';
+    this.alertReason = '';
+    this.alertMessage = '';
+    this.pages = []; // [{ label: 'CLAIM', text, cls: 'claim' }, ...] -- verdict is deliberately never added here
+    this.currentPage = 0;
     this.init();
   }
 
   init() {
+    this.buildIcon();
+    this.buildBubble();
+    this.buildModal();
+
+    this.container.addEventListener('click', () => this.toggleBubble());
+  }
+
+  // Self-hosted instead of a <link> to fonts.googleapis.com: a page-inserted
+  // cross-origin stylesheet is subject to the HOST PAGE's CSP (font-src/style-src),
+  // which many sites restrict -- it would silently fail there and fall back to
+  // generic cursive/sans-serif, looking nothing like Itim/Anek Tamil, even though
+  // it loads fine on an unrestricted test page. Bundled extension resources
+  // (chrome-extension:// URLs, same pattern as the mascot sprites) aren't subject
+  // to that restriction. @font-face is scoped per shadow root, so each one needs it.
+  fontFaceCSS() {
+    const itim = chrome.runtime.getURL('fonts/Itim-Regular.woff2');
+    const anekTamil = chrome.runtime.getURL('fonts/AnekTamil-Variable.woff2');
+    return `
+      @font-face {
+        font-family: 'Itim';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url('${itim}') format('woff2');
+      }
+      @font-face {
+        font-family: 'Anek Tamil';
+        font-style: normal;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url('${anekTamil}') format('woff2');
+      }
+    `;
+  }
+
+  buildIcon() {
     const style = document.createElement('style');
     style.textContent = `
       #social-guard-mascot {
         position: fixed;
-        right: -90px;
-        bottom: 30px;
+        right: -100%;
+        bottom: 10px;
         width: 80px;
         height: 80px;
+        background-color: #fff;
         background-size: contain;
         background-repeat: no-repeat;
         background-position: center;
@@ -28,81 +69,346 @@ class Mascot {
         z-index: 999999;
         cursor: pointer;
       }
-
       #social-guard-mascot:hover {
         transform: scale(1.05);
       }
-
       #social-guard-mascot.peeking {
-        right: 20px;
+        right: 0;
       }
+    `;
+    document.head.appendChild(style);
 
-      #social-guard-mascot-bubble {
+    this.container = document.createElement('div');
+    this.container.id = 'social-guard-mascot';
+    document.body.appendChild(this.container);
+  }
+
+  setSprite(type) {
+    const spriteUrl = chrome.runtime.getURL(`mascot/sprites/${type}.png`);
+    this.container.style.backgroundImage = `url('${spriteUrl}')`;
+  }
+
+  // ==========================================================================
+  // BUBBLE -- CSS below is copied verbatim from designs/buble.html. The only
+  // rules added are in the second <style> block ("required adaptations"),
+  // never mixed into the first one, so the original is always intact and
+  // diffable against the source file.
+  // ==========================================================================
+
+  buildBubble() {
+    this.bubbleHost = document.createElement('div');
+    this.bubbleHost.id = 'social-guard-mascot-bubble-host';
+    this.container.appendChild(this.bubbleHost);
+
+    const shadow = this.bubbleHost.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <style>${this.fontFaceCSS()}</style>
+      <style>
+        /* ---- verbatim copy of designs/buble.html <style> ---- */
+        .bubble {
+            max-height: 100%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: #fff;
+            border-radius: 8px;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+            width: 600px;
+            max-width: 90%;
+        }
+
+        .bubble-header {
+            background-color: #173B6C;
+            padding: 10px 15px;
+            border-radius: 15px 15px 0 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            position: relative;
+        }
+
+        .bubble-header span {
+            color: #FF9F1C;
+            font-weight: bold;
+            font-family: 'Itim', cursive;
+            font-size:20px;
+            font-weight:500;
+        }
+
+        .bubble-header button {
+            position: absolute;
+            right: 15px;
+            top: 50%;
+            transform: translateY(-50%);
+            border-radius: 100%;
+            aspect-ratio: 1/1;
+            background-color: #415471;
+            border: none;
+            color: #fff;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 7px;
+        }
+
+        .bubble-header button svg {
+            width: 12px;
+            height: 12px;
+        }
+
+        .bubble-content {
+            padding: 35px 25px;
+            display: flex;
+            flex-direction: column;
+            gap: 30px;
+            backdrop-filter: blur(8px);
+        }
+
+        .content-section {
+
+            padding: 15px;
+            opacity: 0.7;
+            font-weight: 500;
+
+        }
+
+        .content-section span {
+            font-weight: bold;
+            font-size: 16px;
+        }
+
+        .content-section span.claim {
+            color: #173B6C;
+        }
+
+        .content-section span.finding {
+            color: #FF9F1C;
+        }
+
+        .content-section p {
+            font-size: 15px;
+            margin: 5px 0 0 0;
+        }
+
+        .bubble-footer {
+            background-color: #F9F9F9;
+            padding: 0 5px;
+            border-radius: 0 0 15px 15px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .bubble-footer small {
+            font-size: 12px;
+            color: #999;
+            font-style: italic;
+        }
+
+        .chev {
+            border: none;
+            padding: 10px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background-color: transparent;
+        }
+
+        .btn {
+            background-color: #173B6C;
+            color: #fff;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 10px;
+            cursor: pointer;
+            font-family: 'Itim', cursive;
+        }
+
+        .pagination {
+            display: flex;
+            gap: 10px;
+        }
+
+        .pagination span {
+            background-color: #DAECFF;
+            width: 7px;
+            aspect-ratio: 1/1;
+            border-radius: 100%;
+        }
+
+        .pagination span.active {
+            background-color: #173B6C;
+        }
+      </style>
+      <style>
+        /* ---- required adaptations (not part of the original design) ----
+           1. The design's .bubble centers itself on a full page; here it has
+              to anchor as a tooltip beside the 80px mascot icon instead, and
+              fill the host box the JS sizes for that. Also unifies the
+              outer corner radius with the header/footer's 15px (the
+              original mixes an 8px .bubble radius with 15px header/footer
+              radii, which shows as a mismatched corner) and clips to it.
+           2. min-width/overflow-wrap: without this, a long detection label
+              (e.g. "Toxicity + Misinformation") won't wrap inside a flex
+              header and instead overflows past the bubble's edge -- a
+              classic flexbox default (min-width:auto on flex items).
+           3. .content-section's opacity:0.7 in the original applies to the
+              whole box, which fades the text along with it (there's no
+              background here to fade instead), making it look washed out
+              rather than the intended soft/glassy card look -- restore full
+              text opacity.
+           4. font-family: the design sets this on <body>, which cascades to
+              everything on the page. A shadow root has no <body> to inherit
+              that from, so without repeating it here every non-Itim element
+              (the paragraph text) was silently falling back to the host
+              page's default serif font instead of Anek Tamil. */
+        .bubble {
+            position: static;
+            top: auto;
+            left: auto;
+            transform: none;
+            width: 100%;
+            max-width: none;
+            border-radius: 15px;
+            overflow: hidden;
+            font-family: 'Anek Tamil', sans-serif;
+        }
+        .bubble-header span,
+        .content-section,
+        .content-section p {
+            min-width: 0;
+            overflow-wrap: break-word;
+        }
+        .content-section {
+            opacity: 1;
+            /* color here (not just on .content-section p) because the bubble's
+               verdict pages render as bare text nodes, matching designs/buble.html's
+               "<span>CLAIM: </span> text" markup which never wraps the body text in
+               a <p> -- a p-only rule would silently miss it. */
+            color: #4E4E4E;
+            cursor: pointer;
+            max-height: 220px;
+            overflow-y: auto;
+        }
+        .bubble-header {
+            cursor: pointer;
+        }
+        .content-section.alert-state span,
+        .content-section.alert-state p {
+            font-family: 'Itim', cursive;
+        }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            line-height: normal;
+            margin-top: 8px;
+        }
+        .btn:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        .chev:disabled {
+            opacity: 0.35;
+            cursor: default;
+        }
+        .pagination span {
+            cursor: pointer;
+        }
+      </style>
+
+      <div class="bubble">
+          <header class="bubble-header" id="sg-bubble-header">
+              <span id="sg-bubble-title">Content Flagged</span>
+          </header>
+
+              <section class="content-section" id="sg-bubble-content"></section>
+
+          <footer class="bubble-footer" id="sg-bubble-footer" style="display:none;">
+              <button class="chev" id="sg-bubble-prev" type="button" aria-label="Previous">
+                  <svg height="15" width="15" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+                      <path d="M9.707 0.293a1 1 0 0 1 0 1.414L4.414 7l5.293 5.293a1 1 0 0 1-1.414 1.414l-6-6a1 1 0 0 1 0-1.414l6-6a1 1 0 0 1 1.414 0z" fill="#173B6C"/>
+                  </svg>
+              </button>
+              <div class="pagination" id="sg-bubble-pagination">
+                  <span class="active"></span>
+              </div>
+
+              <button class="chev" id="sg-bubble-next" type="button" aria-label="Next">
+                  <svg height="15" width="15" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+                      <path d="M4.293 0.293a1 1 0 0 0 0 1.414L9.586 7l-5.293 5.293a1 1 0 1 0 1.414 1.414l6-6a1 1 0 0 0 0-1.414l-6-6a1 1 0 0 0-1.414 0z" fill="#173B6C"/>
+                  </svg>
+              </button>
+          </footer>
+      </div>
+    `;
+
+    this.bubbleShadow = shadow;
+
+    // Positions the bubble as a tooltip anchored beside the mascot icon --
+    // this is JS-driven placement, not part of the copied design.
+    const anchorStyle = document.createElement('style');
+    anchorStyle.textContent = `
+      #social-guard-mascot-bubble-host {
         position: absolute;
-        left: -320px;
-        top: -90px;
-        width: 300px;
-        max-height: 300px;
-        overflow-y: auto;
-        background: white;
-        border: 2px solid #333;
-        border-radius: 12px;
-        padding: 12px;
-        font-size: 13px;
-        line-height: 1.5;
-        color: #333;
-        box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+        left: -336px;
+        bottom: 0;
+        width: 320px;
+        max-width: 90vw;
         opacity: 0;
         transform: translateY(10px);
         transition: opacity 0.3s, transform 0.3s;
         pointer-events: none;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       }
-
-      #social-guard-mascot.peeking #social-guard-mascot-bubble {
+      #social-guard-mascot.peeking #social-guard-mascot-bubble-host {
         opacity: 1;
         transform: translateY(0);
         pointer-events: auto;
       }
+    `;
+    document.head.appendChild(anchorStyle);
 
-      #mascot-reason {
-        font-weight: 600;
-        margin-bottom: 8px;
-      }
+    shadow.getElementById('sg-bubble-header').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.showModal();
+    });
+    shadow.getElementById('sg-bubble-content').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.showModal();
+    });
 
-      #mascot-reason.toxicity {
-        color: #D32F2F;
-      }
+    const footerEl = shadow.getElementById('sg-bubble-footer');
+    footerEl.addEventListener('click', (e) => e.stopPropagation());
+    shadow.getElementById('sg-bubble-prev').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.prevPage();
+    });
+    shadow.getElementById('sg-bubble-next').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.nextPage();
+    });
+    shadow.getElementById('sg-bubble-pagination').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = e.target.dataset ? e.target.dataset.index : undefined;
+      if (idx !== undefined) this.goToPage(Number(idx));
+    });
+  }
 
-      #mascot-reason.misinformation {
-        color: #F57C00;
-      }
+  // ==========================================================================
+  // MODAL -- CSS below is copied verbatim from designs/modal.html, same rule
+  // as the bubble: adaptations live in a separate <style> block underneath.
+  // ==========================================================================
 
-      #mascot-reason.both {
-        color: #7B1FA2;
-      }
+  buildModal() {
+    this.modal = document.createElement('div');
+    this.modal.id = 'social-guard-modal';
+    document.body.appendChild(this.modal);
 
-      #mascot-learn-more {
-        margin-top: 8px;
-        padding: 6px 12px;
-        background: #333;
-        color: white;
-        border: none;
-        border-radius: 6px;
-        font-size: 12px;
-        cursor: pointer;
-        transition: background 0.2s;
-      }
-
-      #mascot-learn-more:hover {
-        background: #222;
-      }
-
-      #mascot-learn-more:disabled {
-        background: #ccc;
-        cursor: not-allowed;
-      }
-
+    const overlayStyle = document.createElement('style');
+    overlayStyle.textContent = `
       #social-guard-modal {
         position: fixed;
         inset: 0;
@@ -110,332 +416,229 @@ class Mascot {
         backdrop-filter: blur(8px) saturate(140%);
         -webkit-backdrop-filter: blur(8px) saturate(140%);
         z-index: 999998;
-        display: flex;
-        align-items: center;
-        justify-content: center;
         opacity: 0;
         visibility: hidden;
         transition: opacity 0.25s ease, visibility 0s linear 0.25s;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       }
-
       #social-guard-modal.active {
         opacity: 1;
         visibility: visible;
         transition: opacity 0.25s ease;
       }
-
-      #social-guard-modal-content {
-        --sg-navy: #1B3B6E;
-        --sg-navy-dark: #0F2647;
-        --sg-navy-rgb: 27,59,110;
-        --sg-orange: #F5A623;
-        --sg-orange-dark: #E08E0B;
-        --sg-orange-rgb: 245,166,35;
-        background: #EEF5FD;
-        border-radius: 24px;
-        padding: 0;
-        width: 440px;
-        max-width: 90vw;
-        max-height: 84vh;
-        overflow: hidden;
-        display: flex;
-        flex-direction: column;
-        box-shadow:
-          0 30px 70px rgba(0,0,0,0.28),
-          0 10px 26px rgba(var(--sg-navy-rgb), 0.22),
-          0 0 0 1px rgba(0,0,0,0.04);
-        position: relative;
-        transform: translateY(14px) scale(0.94);
-        transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
-        box-sizing: border-box;
-      }
-
-      #social-guard-modal.active #social-guard-modal-content {
-        transform: translateY(0) scale(1);
-      }
-
       @media (prefers-reduced-motion: reduce) {
-        #social-guard-modal, #social-guard-modal-content {
+        #social-guard-modal {
           transition: none !important;
         }
-        .sg-section {
-          animation: none !important;
-          opacity: 1 !important;
-          transform: none !important;
+      }
+    `;
+    document.head.appendChild(overlayStyle);
+
+    this.modalCardHost = document.createElement('div');
+    this.modalCardHost.id = 'social-guard-modal-card-host';
+    this.modal.appendChild(this.modalCardHost);
+
+    const shadow = this.modalCardHost.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <style>${this.fontFaceCSS()}</style>
+      <style>
+        /* ---- verbatim copy of designs/modal.html <style> ---- */
+        .modal {
+            max-height: 100%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: #fff;
+            border-radius: 8px;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+            width: 600px;
+            max-width: 90%;
         }
-      }
 
-      #social-guard-modal-close {
-        position: absolute;
-        top: 16px;
-        right: 16px;
-        background: rgba(255,255,255,0.2);
-        border: none;
-        border-radius: 50%;
-        width: 30px;
-        height: 30px;
-        font-size: 14px;
-        line-height: 1;
-        color: #fff;
-        cursor: pointer;
-        transition: background 0.2s, transform 0.2s;
-        z-index: 3;
-      }
+        .modal-header {
+            background-color: #173B6C;
+            padding: 15px 25px;
+            border-radius: 15px 15px 0 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            position: relative;
+        }
 
-      #social-guard-modal-close:hover {
-        background: rgba(255,255,255,0.34);
-        transform: rotate(90deg);
-      }
+        .modal-header span {
+            color: #FF9F1C;
+            font-weight: bold;
+            font-family: 'Itim', cursive;
+            font-size: 22px;
+            font-weight:500;
+        }
 
-      #social-guard-modal-header {
-        display: flex;
-        align-items: center;
-        gap: 14px;
-        padding: 22px 48px 20px 24px;
-        background: linear-gradient(135deg, var(--sg-navy), var(--sg-navy-dark));
-      }
+        .modal-header button {
+            position: absolute;
+            right: 15px;
+            top: 50%;
+            transform: translateY(-50%);
+            border-radius: 100%;
+            aspect-ratio: 1/1;
+            background-color: #415471;
+            border: none;
+            color: #fff;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 7px;
+        }
 
-      #social-guard-modal-titles {
-        display: flex;
-        flex-direction: column;
-        gap: 3px;
-        min-width: 0;
-        position: relative;
-        z-index: 1;
-      }
+        .modal-header button svg {
+            width: 12px;
+            height: 12px;
+        }
 
-      #social-guard-modal-title {
-        font-size: 17px;
-        font-weight: 800;
-        color: #ffffff;
-        letter-spacing: -0.01em;
-      }
+        .modal-content {
+            padding: 35px 25px;
+            display: flex;
+            flex-direction: column;
+            gap: 30px;
+        }
 
-      #social-guard-modal-subtitle {
-        font-size: 12.5px;
-        color: rgba(255,255,255,0.88);
-        font-weight: 500;
-      }
+        .content-section {
+            background-color: #F9F9F9;
+            padding: 15px;
+            opacity: 0.4;
+            border: 1px solid #F1F1F1;
+            border-radius: 15px;
+            font-weight: 500;
+            backdrop-filter: blur(8px);
+        }
 
-      #social-guard-modal-body {
-        padding: 18px 20px 6px;
-        overflow-y: auto;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        background: #EEF5FD;
-      }
+        .content-section span {
+            font-weight: bold;
+            font-size: 16px;
+        }
 
-      #social-guard-modal-body::-webkit-scrollbar {
-        width: 6px;
-      }
+        .content-section span.claim {
+            color: #173B6C;
+        }
 
-      #social-guard-modal-body::-webkit-scrollbar-thumb {
-        background: rgba(0,0,0,0.15);
-        border-radius: 10px;
-      }
+        .content-section span.finding {
+            color: #FF9F1C;
+        }
 
-      .sg-section {
-        background: #ffffff;
-        border-radius: 14px;
-        padding: 14px 16px;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.05), 0 1px 2px rgba(0,0,0,0.04);
-        opacity: 0;
-        transform: translateY(6px);
-        animation: sg-fade-in 0.4s ease forwards;
-      }
+        .content-section p {
+            font-size: 15px;
+            margin: 5px 0 0 0;
+        }
 
-      .sg-section:nth-child(1) { animation-delay: 0.05s; }
-      .sg-section:nth-child(2) { animation-delay: 0.12s; }
-      .sg-section:nth-child(3) { animation-delay: 0.19s; }
+        .modal-footer {
+            padding: 15px 25px;
+            border-radius: 0 0 15px 15px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
 
-      @keyframes sg-fade-in {
-        to { opacity: 1; transform: translateY(0); }
-      }
+        .modal-footer small {
+            font-size: 12px;
+            color: #686868;
+            font-style: italic;
+        }
 
-      .sg-section-label {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        font-size: 11px;
-        font-weight: 800;
-        text-transform: uppercase;
-        letter-spacing: 0.07em;
-        margin-bottom: 8px;
-      }
+        .btn {
+            background-color: #173B6C;
+            color: #fff;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 10px;
+            cursor: pointer;
+            font-family: 'Itim', cursive;
+        }
 
-      .sg-section-text {
-        font-size: 14px;
-        line-height: 1.6;
-        color: #2a2f38;
-        white-space: pre-wrap;
-        word-wrap: break-word;
-      }
+        .modal-footer-bg {
+            width: 100%;
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            z-index: -1;
+        }
+      </style>
+      <style>
+        /* ---- required adaptations (not part of the original design) ----
+           1. Border-radius unified to 15px + overflow:hidden: the original
+              mixes an 8px .modal radius with 15px header/footer radii,
+              which shows as a mismatched/uneven corner -- clipping to one
+              consistent radius fixes that.
+           2. min-width/overflow-wrap on the header title and body text:
+              guards against the same flexbox overflow issue as the bubble,
+              and against very long unbroken AI-generated text/URLs causing
+              horizontal scroll (the design's own sample text never hits
+              this because it's short, hard-wrapped copy).
+           3. .content-section's opacity:0.7 in the original fades the text
+              along with the #F9F9F9 background, making it look washed out.
+              Move the transparency onto the background color itself (rgba)
+              so the card still reads as soft/glassy but the text is fully
+              legible.
+           4. font-family: the design sets this on <body>, which cascades to
+              everything on the page. A shadow root has no <body> to inherit
+              that from, so without repeating it here every non-Itim element
+              (the paragraph text) was silently falling back to the host
+              page's default serif font instead of Anek Tamil. */
+        .modal {
+            border-radius: 15px;
+            overflow: hidden;
+            max-height: 84vh;
+            overflow-y: auto;
+            font-family: 'Anek Tamil', sans-serif;
+        }
+        .modal-header span,
+        .content-section,
+        .content-section p {
+            min-width: 0;
+            overflow-wrap: break-word;
+        }
+        .content-section {
+            opacity: 1;
+            color: #4E4E4E;
+            background-color: rgba(249, 249, 249, 0.7);
+        }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            line-height: normal;
+        }
+      </style>
 
-      .sg-claim {
-        border-left: 4px solid var(--sg-navy);
-      }
+      <div class="modal">
+          <header class="modal-header">
+              <span id="sg-modal-title">Content Flagged</span>
+              <button id="sg-modal-close" type="button">
+                  <svg viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+                         <path d="M0.180146 13.1643C-0.0599903 12.9242 -0.0599903 12.5349 0.180146 12.2947L5.37155 7.10332C5.61169 6.86318 5.61169 6.47387 5.37155 6.23374L0.180146 1.04233C-0.0529298 0.801052 -0.049497 0.417282 0.187585 0.180222C0.42486 -0.0570535 0.808435 -0.0604862 1.04969 0.172592L6.2411 5.36497C6.58671 5.71116 6.7807 6.18016 6.7807 6.66942C6.7807 7.15848 6.58672 7.62767 6.2411 7.97386L1.04969 13.1653H1.0495C0.809177 13.4052 0.419864 13.4048 0.179923 13.1647L0.180146 13.1643Z" fill="white"></path>
+      <path d="M13.3813 13.1643C13.6214 12.9242 13.6214 12.5349 13.3813 12.2947L8.18985 7.10332C7.94971 6.86318 7.94971 6.47387 8.18985 6.23374L13.3813 1.04233C13.6143 0.801052 13.6109 0.417282 13.3738 0.180222C13.1365 -0.0570535 12.753 -0.0604862 12.5117 0.172592L7.3203 5.36497C6.97469 5.71116 6.7807 6.18016 6.7807 6.66942C6.7807 7.15848 6.97468 7.62767 7.3203 7.97386L12.5117 13.1653H12.5119C12.7522 13.4052 13.1415 13.4048 13.3815 13.1647L13.3813 13.1643Z" fill="white"></path>
+                  </svg>
+              </button>
+          </header>
 
-      .sg-claim .sg-section-label {
-        color: var(--sg-navy);
-      }
+          <article class="modal-content" id="sg-modal-body"></article>
 
-      .sg-finding {
-        border-left: 4px solid var(--sg-orange);
-      }
+          <footer class="modal-footer">
+              <small>AI-generated — verify independently</small>
+              <button id="sg-modal-ok" class="btn" type="button">Got It!</button>
+          </footer>
 
-      .sg-finding .sg-section-label {
-        color: var(--sg-orange-dark);
-      }
-
-      .sg-verdict-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 5px 12px;
-        border-radius: 999px;
-        font-size: 12.5px;
-        font-weight: 800;
-        letter-spacing: 0.01em;
-        margin-bottom: 8px;
-      }
-
-      .sg-verdict-true {
-        background: linear-gradient(135deg, #43a047, #2e7d32);
-        color: #fff;
-        box-shadow: 0 3px 10px rgba(46,125,50,0.4);
-      }
-
-      .sg-verdict-false {
-        background: linear-gradient(135deg, #e53935, #c62828);
-        color: #fff;
-        box-shadow: 0 3px 10px rgba(198,40,40,0.4);
-      }
-
-      .sg-verdict-unclear {
-        background: linear-gradient(135deg, #fb8c00, #ef6c00);
-        color: #fff;
-        box-shadow: 0 3px 10px rgba(239,108,0,0.4);
-      }
-
-      .sg-verdict-hero {
-        background: linear-gradient(180deg, rgba(var(--sg-navy-rgb),0.09), rgba(var(--sg-navy-rgb),0.02));
-        border: 1.5px solid rgba(var(--sg-navy-rgb),0.18);
-        text-align: center;
-        padding: 20px 18px 18px;
-      }
-
-      .sg-verdict-hero .sg-section-label {
-        justify-content: center;
-        color: var(--sg-navy);
-      }
-
-      .sg-verdict-hero .sg-verdict-pill {
-        font-size: 14px;
-        padding: 6px 18px;
-      }
-
-      .sg-verdict-hero .sg-section-text {
-        text-align: left;
-        margin-top: 6px;
-      }
-
-      #social-guard-modal-empty {
-        font-size: 13.5px;
-        color: #6b7a94;
-        text-align: center;
-        padding: 24px 10px 30px;
-        line-height: 1.6;
-      }
-
-      #social-guard-modal-footer {
-        padding: 16px 22px 20px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        background: #EEF5FD;
-      }
-
-      #social-guard-modal-disclaimer {
-        font-size: 11px;
-        color: #8a97ac;
-        line-height: 1.4;
-      }
-
-      #social-guard-modal-ok {
-        background: linear-gradient(135deg, var(--sg-orange), var(--sg-orange-dark));
-        color: var(--sg-navy-dark);
-        border: none;
-        border-radius: 12px;
-        padding: 9px 18px;
-        font-size: 13px;
-        font-weight: 800;
-        cursor: pointer;
-        white-space: nowrap;
-        box-shadow: 0 4px 14px rgba(var(--sg-orange-rgb), 0.45);
-        transition: transform 0.15s, box-shadow 0.15s;
-      }
-
-      #social-guard-modal-ok:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 6px 20px rgba(var(--sg-orange-rgb), 0.55);
-      }
-
-      #social-guard-modal-ok:active {
-        transform: scale(0.96) translateY(0);
-      }
-    `;
-    document.head.appendChild(style);
-
-    this.container = document.createElement('div');
-    this.container.id = 'social-guard-mascot';
-    this.container.innerHTML = `
-      <div id="social-guard-mascot-bubble">
-        <div id="mascot-reason"></div>
-        <div id="mascot-message"></div>
-        <button id="mascot-learn-more">Learn more</button>
+          <img class="modal-footer-bg" id="sg-modal-footer-bg" alt="">
       </div>
     `;
-    document.body.appendChild(this.container);
 
-    // Modal
-    this.modal = document.createElement('div');
-    this.modal.id = 'social-guard-modal';
-    this.modal.innerHTML = `
-      <div id="social-guard-modal-content">
-        <button id="social-guard-modal-close">✕</button>
-        <div id="social-guard-modal-header">
-          <div id="social-guard-modal-titles">
-            <div id="social-guard-modal-title">AI Fact-Check</div>
-            <div id="social-guard-modal-subtitle">Content Flagged</div>
-          </div>
-        </div>
-        <div id="social-guard-modal-body"></div>
-        <div id="social-guard-modal-footer">
-          <div id="social-guard-modal-disclaimer">AI-generated — verify independently.</div>
-          <button id="social-guard-modal-ok">Got it</button>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(this.modal);
+    this.modalShadow = shadow;
+    shadow.getElementById('sg-modal-footer-bg').src = chrome.runtime.getURL('assets/footer-design.png');
 
-    this.container.addEventListener('click', () => this.toggleBubble());
-    document.getElementById('mascot-learn-more').addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.learnMore();
-    });
-    document.getElementById('social-guard-mascot-bubble').addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.showModal();
-    });
-    document.getElementById('social-guard-modal-close').addEventListener('click', () => {
-      this.hideModal();
-    });
-    document.getElementById('social-guard-modal-ok').addEventListener('click', () => {
-      this.hideModal();
-    });
+    shadow.getElementById('sg-modal-close').addEventListener('click', () => this.hideModal());
+    shadow.getElementById('sg-modal-ok').addEventListener('click', () => this.hideModal());
+
+    // Clicking the dark backdrop (but not the card itself, which lives in the
+    // shadow tree below modalCardHost) closes the modal.
     this.modal.addEventListener('click', (e) => {
       if (e.target === this.modal) this.hideModal();
     });
@@ -463,138 +666,159 @@ class Mascot {
   }
 
   renderModalBody() {
-    const meta = this.getDetectionMeta();
-    const subtitleEl = document.getElementById('social-guard-modal-subtitle');
-    subtitleEl.textContent = meta.label;
+    this.modalShadow.getElementById('sg-modal-title').textContent = this.getDetectionMeta().label;
 
-    const body = document.getElementById('social-guard-modal-body');
+    const body = this.modalShadow.getElementById('sg-modal-body');
     body.innerHTML = '';
 
-    if (!this.currentVerdict) {
+    if (!this.pages.length) {
       const empty = document.createElement('div');
-      empty.id = 'social-guard-modal-empty';
-      empty.innerHTML = 'Click <strong>Learn more</strong> on the flagged post to get a full AI analysis.';
+      empty.textContent = 'Click "Learn more" on the flagged post to get a full AI analysis.';
+      empty.style.cssText = 'font-size:13.5px;color:#6b7a94;text-align:center;padding:24px 10px 30px;line-height:1.6;';
       body.appendChild(empty);
       return;
     }
 
-    const parts = this.splitVerdict(this.currentVerdict);
-    if (parts.verdict) body.appendChild(this.buildVerdictSection(parts.verdict));
-    if (parts.claim) body.appendChild(this.buildSection('Claim', parts.claim, 'sg-claim'));
-    if (parts.finding) body.appendChild(this.buildSection('Finding', parts.finding, 'sg-finding'));
+    // Verdict is intentionally excluded here -- only claim/finding are ever shown,
+    // the user decides for themselves.
+    this.pages.forEach(page => body.appendChild(this.buildModalSection(page.label, page.text, page.cls)));
   }
 
-  buildSection(label, text, variant) {
-    const div = document.createElement('div');
-    div.className = `sg-section ${variant}`;
-    const labelEl = document.createElement('div');
-    labelEl.className = 'sg-section-label';
+  // Matches designs/modal.html's exact markup: <span>LABEL</span><p>text</p>
+  buildModalSection(label, text, cls) {
+    const section = document.createElement('section');
+    section.className = 'content-section';
+
+    const labelEl = document.createElement('span');
+    labelEl.className = cls;
     labelEl.textContent = label;
-    const textEl = document.createElement('div');
-    textEl.className = 'sg-section-text';
-    textEl.textContent = text;
-    div.appendChild(labelEl);
-    div.appendChild(textEl);
-    return div;
-  }
 
-  buildVerdictSection(text) {
-    const div = document.createElement('div');
-    div.className = 'sg-section sg-verdict-hero';
-    const labelEl = document.createElement('div');
-    labelEl.className = 'sg-section-label';
-    labelEl.textContent = 'Verdict';
-
-    const lower = text.toLowerCase();
-    let pillClass = 'sg-verdict-unclear';
-    let pillLabel = 'Unverifiable';
-    if (/\bfalse\b/.test(lower)) {
-      pillClass = 'sg-verdict-false';
-      pillLabel = 'Likely False';
-    } else if (/\btrue\b/.test(lower) && !/\b(not|un)true\b/.test(lower)) {
-      pillClass = 'sg-verdict-true';
-      pillLabel = 'Likely True';
-    }
-    const pill = document.createElement('div');
-    pill.className = `sg-verdict-pill ${pillClass}`;
-    pill.textContent = pillLabel;
-
-    const textEl = document.createElement('div');
-    textEl.className = 'sg-section-text';
+    const textEl = document.createElement('p');
     textEl.textContent = text;
 
-    div.appendChild(labelEl);
-    div.appendChild(pill);
-    div.appendChild(textEl);
-    return div;
+    section.appendChild(labelEl);
+    section.appendChild(textEl);
+    return section;
   }
 
-  splitVerdict(raw) {
-    const cleaned = raw.replace(/\*\*/g, '').trim();
+  renderBubbleContent() {
+    const contentEl = this.bubbleShadow.getElementById('sg-bubble-content');
+    const footerEl = this.bubbleShadow.getElementById('sg-bubble-footer');
+    contentEl.innerHTML = '';
+    contentEl.classList.remove('alert-state');
 
-    // Prefer explicit "Claim:"/"Finding:"/"Verdict:" labels if the model included them.
-    const labelRe = /(?:^|\n|\d\.\s*)\s*(claim|finding|verdict)\s*:\s*/gi;
-    const labelMatches = [...cleaned.matchAll(labelRe)];
-    if (labelMatches.length >= 2) {
-      const parts = {};
-      labelMatches.forEach((m, i) => {
-        const label = m[1].toLowerCase();
-        const start = m.index + m[0].length;
-        const end = i + 1 < labelMatches.length ? labelMatches[i + 1].index : cleaned.length;
-        parts[label] = cleaned.slice(start, end).trim();
-      });
-      return parts;
+    if (this.state === 'checking') {
+      footerEl.style.display = 'none';
+      const status = document.createElement('p');
+      status.textContent = 'Analyzing with AI...';
+      contentEl.appendChild(status);
+      return;
     }
 
-    // The model often drops the labels but still follows the "3 sentences" instruction -
-    // fall back to splitting positionally: sentence 1 = claim, 2 = finding, rest = verdict.
-    const sentences = cleaned
-      .replace(/^\d\.\s*/gm, '')
-      .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
-      .map(s => s.trim())
-      .filter(Boolean);
+    if (this.state === 'verdict' && this.pages.length) {
+      const page = this.pages[this.currentPage];
 
-    return {
-      claim: sentences[0] || cleaned,
-      finding: sentences[1] || '',
-      verdict: sentences.slice(2).join(' '),
-    };
+      // Matches designs/buble.html's exact markup:
+      // <span class="claim">CLAIM: </span> &nbsp; text
+      const labelEl = document.createElement('span');
+      labelEl.className = page.cls;
+      labelEl.textContent = page.label + ': ';
+      contentEl.appendChild(labelEl);
+      contentEl.appendChild(document.createTextNode('  '));
+      contentEl.appendChild(document.createTextNode(page.text));
+
+      if (this.pages.length > 1) {
+        footerEl.style.display = 'flex';
+        this.renderPagination();
+      } else {
+        footerEl.style.display = 'none';
+      }
+      return;
+    }
+
+    // Default: alert state (initial flag, or error retry)
+    footerEl.style.display = 'none';
+    contentEl.classList.add('alert-state');
+
+    const reasonEl = document.createElement('span');
+    reasonEl.className = 'claim';
+    reasonEl.textContent = this.alertReason;
+    contentEl.appendChild(reasonEl);
+
+    const msgEl = document.createElement('p');
+    msgEl.textContent = this.alertMessage || '';
+    contentEl.appendChild(msgEl);
+
+    const learnBtn = document.createElement('button');
+    learnBtn.className = 'btn';
+    learnBtn.type = 'button';
+    learnBtn.textContent = this.state === 'checking' ? 'Checking...' : 'Learn more';
+    learnBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.learnMore();
+    });
+    contentEl.appendChild(learnBtn);
   }
 
-  setSprite(type) {
-    const spriteUrl = chrome.runtime.getURL(`mascot/sprites/${type}.png`);
-    this.container.style.backgroundImage = `url('${spriteUrl}')`;
+  renderPagination() {
+    const dotsEl = this.bubbleShadow.getElementById('sg-bubble-pagination');
+    dotsEl.innerHTML = '';
+    this.pages.forEach((_, i) => {
+      const dot = document.createElement('span');
+      if (i === this.currentPage) dot.className = 'active';
+      dot.dataset.index = String(i);
+      dotsEl.appendChild(dot);
+    });
+
+    this.bubbleShadow.getElementById('sg-bubble-prev').disabled = this.currentPage === 0;
+    this.bubbleShadow.getElementById('sg-bubble-next').disabled = this.currentPage === this.pages.length - 1;
+  }
+
+  goToPage(idx) {
+    if (!this.pages.length) return;
+    this.currentPage = Math.max(0, Math.min(idx, this.pages.length - 1));
+    this.renderBubbleContent();
+  }
+
+  prevPage() {
+    this.goToPage(this.currentPage - 1);
+  }
+
+  nextPage() {
+    this.goToPage(this.currentPage + 1);
   }
 
   flag(text, detectionType, message, element) {
     const now = Date.now();
     if (now - this.lastAlertTime < this.globalCooldown) return;
     if (this.flaggedElements.has(element)) return;
+    // Don't clobber an in-flight or just-delivered analysis the user is currently looking at.
+    if (this.container.classList.contains('peeking') && (this.state === 'checking' || this.state === 'verdict')) return;
 
     this.lastAlertTime = now;
     this.flaggedElements.add(element);
     this.currentFlaggedText = text;
+    this.currentVerdict = '';
+    this.pages = [];
+    this.currentPage = 0;
     this.state = 'alert';
     this.detectionType = detectionType;
 
-    // Set sprite and reason color based on detection type
     if (detectionType === 'toxicity') {
       this.setSprite('scared');
-      document.getElementById('mascot-reason').textContent = '😨 Violent Language';
-      document.getElementById('mascot-reason').className = 'toxicity';
+      this.alertReason = '😨 Violent Language';
     } else if (detectionType === 'misinformation') {
       this.setSprite('suspicious');
-      document.getElementById('mascot-reason').textContent = '🤔 Possible Misinformation';
-      document.getElementById('mascot-reason').className = 'misinformation';
+      this.alertReason = '🤔 Possible Misinformation';
     } else if (detectionType === 'both') {
       this.setSprite('scared');
-      document.getElementById('mascot-reason').textContent = '⚠️ Toxicity + Misinformation';
-      document.getElementById('mascot-reason').className = 'both';
+      this.alertReason = '⚠️ Toxicity + Misinformation';
     }
 
-    document.getElementById('mascot-message').textContent = message;
-    document.getElementById('mascot-learn-more').disabled = false;
-    document.getElementById('mascot-learn-more').textContent = 'Learn more';
+    this.alertMessage = message;
+
+    this.bubbleShadow.getElementById('sg-bubble-title').textContent = this.getDetectionMeta().label;
+    this.renderBubbleContent();
 
     this.container.classList.add('peeking');
   }
@@ -613,25 +837,71 @@ class Mascot {
 
     this.state = 'checking';
     this.setSprite('thinking');
-    document.getElementById('mascot-learn-more').disabled = true;
-    document.getElementById('mascot-learn-more').textContent = 'Checking...';
-    document.getElementById('mascot-message').textContent = 'Analyzing with AI...';
+    this.renderBubbleContent();
 
     chrome.runtime.sendMessage({
       action: 'fetchVerdict',
       text: this.currentFlaggedText
     }, (response) => {
       if (response && response.verdict) {
-        this.state = 'verdict';
         this.currentVerdict = response.verdict;
-        document.getElementById('mascot-message').textContent = response.verdict;
+
+        // Verdict is parsed out but never rendered -- the user decides for themselves.
+        const parts = this.splitVerdict(response.verdict);
+        this.pages = [];
+        if (parts.claim) this.pages.push({ label: 'CLAIM', text: parts.claim, cls: 'claim' });
+        if (parts.finding) this.pages.push({ label: 'FINDING', text: parts.finding, cls: 'finding' });
+        this.currentPage = 0;
+
+        if (this.pages.length) {
+          this.state = 'verdict';
+        } else {
+          this.state = 'alert';
+          this.alertMessage = 'No details available. Try again.';
+        }
       } else {
-        document.getElementById('mascot-message').textContent = 'Error checking. Try again.';
         this.state = 'alert';
+        this.alertMessage = 'Error checking. Try again.';
         this.setSprite(this.detectionType === 'toxicity' ? 'scared' : 'suspicious');
       }
-      document.getElementById('mascot-learn-more').disabled = true;
+      this.renderBubbleContent();
     });
+  }
+
+  splitVerdict(raw) {
+    // Strip numbered-list markers ("1. ", "2. ", "3. ") wherever they occur, not just at
+    // line starts -- otherwise a marker like "2." reads as its own sentence (ends in ".",
+    // followed by a capitalized word) and the fallback splitter below chops it off on its
+    // own, leaving e.g. finding === "2.".
+    const cleaned = raw.replace(/\*\*/g, '').replace(/(^|\s)\d+\.\s+/g, '$1').trim();
+
+    // Prefer explicit "Claim:"/"Finding:"/"Verdict:" labels if the model included them,
+    // whether they're on their own line or just start a new sentence in one paragraph.
+    const labelRe = /(?:^|\n|[.!?]\s+)\s*(claim|finding|verdict)\s*:\s*/gi;
+    const labelMatches = [...cleaned.matchAll(labelRe)];
+    if (labelMatches.length >= 2) {
+      const parts = {};
+      labelMatches.forEach((m, i) => {
+        const label = m[1].toLowerCase();
+        const start = m.index + m[0].length;
+        const end = i + 1 < labelMatches.length ? labelMatches[i + 1].index : cleaned.length;
+        parts[label] = cleaned.slice(start, end).trim();
+      });
+      return parts;
+    }
+
+    // The model often drops the labels but still follows the "3 sentences" instruction -
+    // fall back to splitting positionally: sentence 1 = claim, 2 = finding, rest = verdict.
+    const sentences = cleaned
+      .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
+      .map(s => s.trim())
+      .filter(Boolean);
+
+    return {
+      claim: sentences[0] || cleaned,
+      finding: sentences[1] || '',
+      verdict: sentences.slice(2).join(' '),
+    };
   }
 }
 
