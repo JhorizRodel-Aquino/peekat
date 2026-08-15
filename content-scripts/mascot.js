@@ -1,10 +1,11 @@
 class Mascot {
   constructor() {
     this.state = 'calm'; // calm, alert, checking, verdict
-    this.detectionType = null; // 'toxicity', 'misinformation', 'both'
-    this.lastAlertTime = 0;
-    this.globalCooldown = 3000;
-    this.flaggedElements = new Set();
+    this.detectionType = null; // 'toxicity', 'misinformation', 'ai-media', 'multi'
+    this.queue = []; // [{ element, text, signals, severity, isVisible }, ...] -- never evicted, see processQueue()
+    this.flaggedElements = new Set(); // elements ever enqueued, so nothing is flagged twice
+    this.verdictByElement = new WeakMap(); // element -> stored verdict data, for reopenFlag()
+    this.currentEntry = null; // the queue entry currently being shown, if any
     this.currentFlaggedText = '';
     this.currentVerdict = '';
     this.alertReason = '';
@@ -18,8 +19,37 @@ class Mascot {
     this.buildIcon();
     this.buildBubble();
     this.buildModal();
+    this.buildHighlightStyles();
 
     this.container.addEventListener('click', () => this.toggleBubble());
+
+    // Delegated so it keeps working for highlighted elements added to the page
+    // after this listener is attached -- no per-element listener bookkeeping.
+    document.addEventListener('click', (e) => {
+      const flagged = e.target.closest && e.target.closest('.sg-flagged');
+      if (flagged) this.reopenFlag(flagged);
+    });
+  }
+
+  // Marks a flagged DOM element on the host page itself (not scoped to a shadow
+  // root -- these classes need to reach real page content) so a flag survives
+  // being dismissed/superseded in the queue. Clicking a marked element re-opens
+  // its stored verdict via reopenFlag().
+  buildHighlightStyles() {
+    const style = document.createElement('style');
+    style.textContent = `
+      .sg-flagged {
+        outline: 1.5px solid #FF9F1C !important;
+        outline-offset: 2px;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      .sg-flagged--multi,
+      .sg-flagged--toxicity { outline-color: #E63946 !important; }
+      .sg-flagged--ai-media { outline-color: #6C5CE7 !important; }
+      .sg-flagged--misinformation { outline-color: #FF9F1C !important; }
+    `;
+    document.head.appendChild(style);
   }
 
   // Self-hosted instead of a <link> to fonts.googleapis.com: a page-inserted
@@ -362,13 +392,18 @@ class Mascot {
     `;
     document.head.appendChild(anchorStyle);
 
+    // Clicking the bubble never dismisses (stopPropagation keeps it from
+    // reaching the icon's toggleBubble) -- only the character does that. And
+    // it only opens the modal once there's an actual verdict to show; during
+    // the initial alert / "Learn more" phase there's nothing yet to display
+    // there, so it would just be an empty placeholder.
     shadow.getElementById('sg-bubble-header').addEventListener('click', (e) => {
       e.stopPropagation();
-      this.showModal();
+      if (this.state === 'verdict') this.showModal();
     });
     shadow.getElementById('sg-bubble-content').addEventListener('click', (e) => {
       e.stopPropagation();
-      this.showModal();
+      if (this.state === 'verdict') this.showModal();
     });
 
     const footerEl = shadow.getElementById('sg-bubble-footer');
@@ -648,7 +683,7 @@ class Mascot {
     const map = {
       toxicity: { label: 'Toxic Language Flagged' },
       misinformation: { label: 'Possible Misinformation' },
-      both: { label: 'Toxicity + Misinformation' },
+      multi: { label: 'Multiple Issues Detected' },
       'ai-media': { label: 'AI-Generated Media' },
     };
     return map[this.detectionType] || { label: 'Content Flagged' };
@@ -780,48 +815,138 @@ class Mascot {
     this.goToPage(this.currentPage + 1);
   }
 
-  flag(text, detectionType, message, element) {
-    const now = Date.now();
-    if (now - this.lastAlertTime < this.globalCooldown) return;
-    if (this.flaggedElements.has(element)) return;
-    // Don't clobber an in-flight or just-delivered analysis the user is currently looking at.
-    if (this.container.classList.contains('peeking') && (this.state === 'checking' || this.state === 'verdict')) return;
-
-    this.lastAlertTime = now;
+  // Public entry point -- generic-scraper.js calls this once per post/image
+  // with everything it's waiting on already combined into one signal set (see
+  // that file for the text+image correlation/aggregation logic). Never shows
+  // anything directly; just queues, since something else may already be showing.
+  enqueue({ element, text, signals }) {
+    if (!signals || !signals.length) return;
+    if (this.flaggedElements.has(element)) return; // never flag the same element twice
     this.flaggedElements.add(element);
-    this.currentFlaggedText = text;
+
+    const severity = Math.max(...signals.map(s => this._severity(s.score, s.threshold)));
+    this.queue.push({ element, text, signals, severity, isVisible: true });
+    this.processQueue();
+  }
+
+  // Comparable 0-1 "how confidently flagged" value across differently-calibrated
+  // classifiers with different thresholds -- raw scores aren't comparable as-is.
+  _severity(score, threshold) {
+    if (threshold >= 1) return 0;
+    return Math.max(0, (score - threshold) / (1 - threshold));
+  }
+
+  // Called by generic-scraper.js whenever a queued element's on-screen state
+  // changes, so "what to show next" always prefers currently-visible content.
+  setElementVisibility(element, isVisible) {
+    const entry = this.queue.find(e => e.element === element);
+    if (!entry) return;
+    entry.isVisible = isVisible;
+    if (isVisible) this.processQueue(); // might unblock a queue that had nothing pickable
+  }
+
+  // Picks the next item to show: highest-severity among what's currently on
+  // screen. Does nothing if the mascot is busy or nothing queued is visible --
+  // it'll be called again on the next dismiss/timeout/visibility change/enqueue.
+  processQueue() {
+    if (this.container.classList.contains('peeking')) return;
+    if (!this.queue.length) return;
+
+    const visible = this.queue.filter(e => e.isVisible && e.element.isConnected);
+    if (!visible.length) return;
+
+    const next = visible.reduce((best, e) => (e.severity > best.severity ? e : best));
+    this.queue.splice(this.queue.indexOf(next), 1);
+    this._showEntry(next);
+  }
+
+  _showEntry(entry) {
+    this.currentEntry = entry;
+    this.currentFlaggedText = entry.text;
     this.currentVerdict = '';
     this.pages = [];
     this.currentPage = 0;
     this.state = 'alert';
-    this.detectionType = detectionType;
 
-    if (detectionType === 'toxicity') {
-      this.setSprite('scared');
-      this.alertReason = '😨 Violent Language';
-    } else if (detectionType === 'misinformation') {
-      this.setSprite('suspicious');
-      this.alertReason = '🤔 Possible Misinformation';
-    } else if (detectionType === 'both') {
-      this.setSprite('scared');
-      this.alertReason = '⚠️ Toxicity + Misinformation';
-    } else if (detectionType === 'ai-media') {
-      this.setSprite('shocked');
-      this.alertReason = '🤖 AI-Generated Media';
-    }
+    const isMulti = entry.signals.length >= 2;
+    this.detectionType = isMulti ? 'multi' : entry.signals[0].type;
+    this.alertReason = isMulti ? '⚠️ Multiple Issues Detected' : this._reasonForType(this.detectionType);
+    this.alertMessage = entry.signals.map(s => s.message).join(' ');
 
-    this.alertMessage = message;
+    this.setSprite(this._spriteForType(this.detectionType));
 
     this.bubbleShadow.getElementById('sg-bubble-title').textContent = this.getDetectionMeta().label;
     this.renderBubbleContent();
 
     this.container.classList.add('peeking');
+
+    this.highlightElement(entry.element, {
+      detectionType: this.detectionType,
+      alertReason: this.alertReason,
+      alertMessage: this.alertMessage,
+      text: entry.text,
+    });
+  }
+
+  _spriteForType(type) {
+    if (type === 'multi' || type === 'ai-media') return 'shocked';
+    if (type === 'toxicity') return 'scared';
+    return 'suspicious'; // misinformation, and the default
+  }
+
+  _reasonForType(type) {
+    if (type === 'toxicity') return '😨 Violent Language';
+    if (type === 'misinformation') return '🤔 Possible Misinformation';
+    if (type === 'ai-media') return '🤖 AI-Generated Media';
+    return '';
+  }
+
+  // Marks the flagged element on the host page and remembers its verdict so
+  // it can be reopened later even after the mascot has moved on to something
+  // else in the queue.
+  highlightElement(element, verdictData) {
+    element.classList.add('sg-flagged', `sg-flagged--${verdictData.detectionType}`);
+    this.verdictByElement.set(element, verdictData);
+  }
+
+  reopenFlag(element) {
+    const data = this.verdictByElement.get(element);
+    if (!data) return;
+
+    this.currentEntry = null; // reopened from a highlight, not the live queue
+    this.state = 'alert';
+    this.detectionType = data.detectionType;
+    this.alertReason = data.alertReason;
+    this.alertMessage = data.alertMessage;
+    this.currentFlaggedText = data.text;
+    this.currentVerdict = '';
+    this.pages = [];
+    this.currentPage = 0;
+
+    this.setSprite(this._spriteForType(data.detectionType));
+    this.bubbleShadow.getElementById('sg-bubble-title').textContent = this.getDetectionMeta().label;
+    this.renderBubbleContent();
+    this.container.classList.add('peeking');
+  }
+
+  // The ONLY place a peek ends -- exclusively reached by clicking the
+  // character (toggleBubble, below). Nothing else dismisses: not clicking
+  // the bubble, not a timeout. Hands off to processQueue() so the next
+  // already-queued visible item takes over immediately, and separately asks
+  // generic-scraper.js to score whatever's on screen right now (fully lazy:
+  // nothing gets scored while a peek is up, so there's usually nothing
+  // queued yet at this point).
+  _dismissCurrent() {
+    this.container.classList.remove('peeking');
+    this.state = 'calm';
+    this.currentEntry = null;
+    this.processQueue();
+    if (window.sgScoreVisible) window.sgScoreVisible();
   }
 
   toggleBubble() {
     if (this.container.classList.contains('peeking')) {
-      this.container.classList.remove('peeking');
-      this.state = 'calm';
+      this._dismissCurrent();
     } else if (this.state !== 'calm') {
       this.container.classList.add('peeking');
     }
@@ -858,7 +983,7 @@ class Mascot {
       } else {
         this.state = 'alert';
         this.alertMessage = 'Error checking. Try again.';
-        this.setSprite(this.detectionType === 'toxicity' ? 'scared' : 'suspicious');
+        this.setSprite(this._spriteForType(this.detectionType));
       }
       this.renderBubbleContent();
     });

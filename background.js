@@ -2,7 +2,10 @@ const SERVER_URL = 'http://localhost:3000';
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'scoreText') {
-    // Layer 1: call /score endpoint for ML-based detection
+    // Layer 1: call /score endpoint for ML-based detection. Raw scores (not
+    // just the server's pre-combined detectionType/message) are relayed so
+    // generic-scraper.js can build its own per-signal severity/messages and
+    // combine them with any correlated image result for the same post.
     fetch(`${SERVER_URL}/score`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -11,13 +14,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       .then(r => r.json())
       .then(data => {
         sendResponse({
-          detectionType: data.detectionType, // 'toxicity', 'misinformation', 'both', null
-          message: data.message
+          toxicity: data.toxicity,
+          misinformation: data.misinformation
         });
       })
       .catch(err => {
         console.error('[Background] /score call failed:', err);
-        sendResponse({ detectionType: null });
+        sendResponse(null);
       });
 
     return true; // keep port open for async response
