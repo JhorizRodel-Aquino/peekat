@@ -94,4 +94,26 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
     return true;
   }
+
+  if (request.action === 'webSearch') {
+    // "Web Search" -- a classic, un-reasoned list of results (title/url/
+    // content snippet), no LLM pass on top. Distinct from fetchVerdict:
+    // that one reasons over search results to produce a claim/finding,
+    // this one just returns them as-is for the search drawer to render.
+    fetch(`${SERVER_URL}/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: request.query })
+    })
+      .then(r => r.json())
+      .then(data => {
+        sendResponse({ results: Array.isArray(data.results) ? data.results : [] });
+      })
+      .catch(err => {
+        console.error('[Background] /search call failed:', err);
+        sendResponse({ results: [] });
+      });
+
+    return true;
+  }
 });

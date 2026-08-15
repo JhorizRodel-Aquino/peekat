@@ -30,6 +30,8 @@ class Mascot {
   init() {
     this.buildIcon();
     this.buildHiGreeting();
+    this.buildNub();
+    this.buildSearchDrawer();
     this.buildBubble();
     this.buildModal();
     this.buildHighlightStyles();
@@ -77,6 +79,7 @@ class Mascot {
     document.documentElement.classList.toggle('sg-highlights-off', !highlightEnabled);
     this.container.classList.toggle('pos-left', meerkatPosition === 'left');
     this.hiContainer.classList.toggle('pos-left', meerkatPosition === 'left');
+    this.nub.classList.toggle('pos-left', meerkatPosition === 'left');
 
     // Turning the extension off should get it out of the way immediately,
     // not just stop future flags -- dismiss whatever's currently showing.
@@ -272,7 +275,10 @@ class Mascot {
         pointer-events: none; /* a greeting, not interactive */
         transform-origin: bottom right;
         rotate: -15deg;
-        transform: translateX(calc(var(--sg-dir) * 120%)) translateY(15%);
+        /* 122%, not 120% -- the -15deg tilt makes the rotated bounding box
+           slightly wider than the plain translateX% accounts for, leaving
+           a sliver visible at rest with exactly 120%. */
+        transform: translateX(calc(var(--sg-dir) * 122%)) translateY(15%);
         z-index: 999999;
       }
       #social-guard-mascot-hi.pos-left {
@@ -284,21 +290,21 @@ class Mascot {
       }
       #social-guard-mascot-hi-sprite {
         display: block;
-        height: 120px;
+        height: 144px;
         width: auto;
       }
       #social-guard-mascot-hi.pos-left #social-guard-mascot-hi-sprite {
         transform: scaleX(-1);
       }
       @keyframes hi-bounce-peek {
-        0%   { transform: translateX(calc(var(--sg-dir) * 120%)) rotate(0deg) translateY(15%); }
+        0%   { transform: translateX(calc(var(--sg-dir) * 122%)) rotate(0deg) translateY(15%); }
         60%  { transform: translateX(calc(var(--sg-dir) * 35%)) rotate(calc(var(--sg-dir) * -10deg)) translateY(15%); }
         100% { transform: translateX(calc(var(--sg-dir) * 40%)) rotate(calc(var(--sg-dir) * -8deg)) translateY(15%); }
       }
       @keyframes hi-bounce-hide {
         0%   { transform: translateX(calc(var(--sg-dir) * 40%)) rotate(calc(var(--sg-dir) * -8deg)) translateY(15%); }
         40%  { transform: translateX(calc(var(--sg-dir) * 35%)) rotate(calc(var(--sg-dir) * -13deg)) translateY(15%); }
-        100% { transform: translateX(calc(var(--sg-dir) * 120%)) rotate(0deg) translateY(15%); }
+        100% { transform: translateX(calc(var(--sg-dir) * 122%)) rotate(0deg) translateY(15%); }
       }
       .anim-hi-bounce-peek { animation: hi-bounce-peek 0.8s cubic-bezier(.36,1.5,.64,1) forwards; }
       .anim-hi-bounce-hide { animation: hi-bounce-hide 0.6s ease-in forwards; }
@@ -333,6 +339,538 @@ class Mascot {
       }, 1200);
     };
     this.hiContainer.addEventListener('animationend', onPeekEnd);
+  }
+
+  // ==========================================================================
+  // NUB -- a small, always-visible, separate element (never off-screen like
+  // the alert character or hi greeting) so there's a permanent entry point
+  // regardless of alert state. Clicking it drives the SAME hiContainer/
+  // hi-bounce animation already built above, just toggled open/stays open
+  // (not the enable-greeting's one-shot auto-hide), with a small menu
+  // anchored to the nub itself, not hiContainer -- hiContainer carries its
+  // own base tilt (rotate: -15deg/15deg), and a menu nested inside it would
+  // inherit that rotation's effect on its own position, not just its
+  // content's angle. The nub has no rotation, so anchoring there sidesteps
+  // that entirely, and reads more intuitively anyway (attached to the
+  // button actually clicked). Only closes via clicking the nub again --
+  // same "never dismiss on an outside click" rule the alert character
+  // itself follows.
+  // ==========================================================================
+
+  buildNub() {
+    const style = document.createElement('style');
+    style.textContent = `
+      /* Wrapper only, same reasoning as #social-guard-mascot itself -- no
+         fixed box/background to be off-center within, just shrink-wraps
+         the sprite img at its own natural size. Also hosts the menu below
+         as an absolutely-positioned child. */
+      #social-guard-mascot-nub {
+        position: fixed;
+        /* Same y-axis as the character (bottom:0, matching hiContainer/
+           #social-guard-mascot's own base) -- safe to share since the nub
+           always hides while the character is showing, never both on
+           screen at once. */
+        bottom: 0;
+        right: 12px;
+        --sg-dir: 1;
+        display: inline-block;
+        cursor: pointer;
+        z-index: 999998;
+      }
+      #social-guard-mascot-nub.pos-left {
+        right: auto;
+        left: 12px;
+        --sg-dir: -1;
+      }
+      /* Hidden (not display:none -- that would also collapse nubMenu,
+         which is a child of it and needs to keep rendering) while the hi
+         character/menu is showing -- see _openNub/_closeNub. */
+      #social-guard-mascot-nub.sg-nub-hidden {
+        visibility: hidden;
+      }
+      /* Opacity lives on the sprite itself, not the #social-guard-mascot-nub
+         wrapper above -- that wrapper also hosts nubMenu as a child, and
+         CSS opacity compounds onto the whole subtree, which was fading the
+         menu/buttons too when it was only meant to make the icon
+         low-profile. */
+      #social-guard-mascot-nub-sprite {
+        display: block;
+        height: 44px;
+        width: auto;
+        opacity: 0.45;
+        transition: opacity 0.15s ease;
+        /* -30deg by default, 30deg mirrored on the left (opposite sign from
+           every other --sg-dir usage in this file, which is +N on the
+           right/-N on the left -- this one's intentionally reversed per
+           direct instruction). */
+        rotate: calc(var(--sg-dir) * -30deg);
+      }
+      #social-guard-mascot-nub:hover #social-guard-mascot-nub-sprite {
+        opacity: 1;
+      }
+      /* hiContainer itself is pointer-events:none (a greeting, not
+         interactive) except while the nub-triggered menu is open, when it
+         becomes the click-to-close target since the nub itself is hidden. */
+      #social-guard-mascot-hi.nub-active {
+        pointer-events: auto;
+        cursor: pointer;
+      }
+
+      /* Anchored to the NUB itself, not the hi character -- the hi
+         character carries its own -15deg/15deg base tilt (see
+         buildHiGreeting), and a child inside a rotated parent inherits that
+         tilt's effect on its own position, not just its content's angle.
+         Counter-rotating the menu would fix the buttons' own orientation
+         but not the fact the whole menu swings around the parent's
+         rotation origin. Anchoring to the (unrotated) nub sidesteps the
+         problem entirely, and reads more intuitively anyway -- it's
+         attached to the button you actually clicked. */
+      #social-guard-mascot-nub-menu {
+        position: absolute;
+        /* Vertically level with the character now that the nub shares its
+           y-axis (bottom:0) -- tuned against live measurements of the
+           character's actual rendered position, not guessed. */
+        bottom: 27px;
+        right: 100%;
+        margin-right: 35px;
+        display: none;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+      }
+      #social-guard-mascot-nub.pos-left #social-guard-mascot-nub-menu {
+        right: auto;
+        left: 100%;
+        margin-right: 0;
+        margin-left: 35px;
+        align-items: flex-start;
+      }
+      #social-guard-mascot-nub-menu.visible {
+        display: flex;
+        /* visibility inherits from the now-hidden nub parent -- override it
+           back on so the menu itself still renders. */
+        visibility: visible;
+      }
+      /* The form view (textarea/input + submit, below) wants its fields
+         stretched full-width instead of right/left-aligned like the plain
+         button pair. */
+      #social-guard-mascot-nub-menu.sg-nub-form-mode {
+        align-items: stretch;
+      }
+      #social-guard-mascot-nub-menu button.sg-nub-action {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        line-height: normal;
+        font-family: 'Anek Tamil', sans-serif;
+        font-weight: 700;
+        font-size: 13px;
+        border: none;
+        border-radius: 10px;
+        padding: 10px 16px;
+        cursor: pointer;
+        color: #fff;
+        white-space: nowrap;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+      }
+      #social-guard-mascot-nub-menu .sg-nub-analyze { background: #173B6C; }
+      #social-guard-mascot-nub-menu .sg-nub-websearch { background: #FF9F1C; }
+      #social-guard-mascot-nub-menu textarea,
+      #social-guard-mascot-nub-menu input[type="text"] {
+        font-family: 'Anek Tamil', sans-serif;
+        font-size: 13px;
+        border: 1px solid #dfe6ee;
+        border-radius: 10px;
+        padding: 8px 10px;
+        width: 220px;
+        box-sizing: border-box;
+        resize: none;
+      }
+      /* Still scrollable (arrow keys, mouse wheel) -- just no visible
+         scrollbar track/thumb cluttering a small textarea. */
+      #social-guard-mascot-nub-menu textarea {
+        scrollbar-width: none;
+      }
+      #social-guard-mascot-nub-menu textarea::-webkit-scrollbar {
+        display: none;
+      }
+      #social-guard-mascot-nub-menu .sg-nub-submit {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        line-height: normal;
+        font-family: 'Anek Tamil', sans-serif;
+        font-weight: 700;
+        font-size: 13px;
+        border: none;
+        border-radius: 10px;
+        padding: 8px 14px;
+        cursor: pointer;
+        color: #fff;
+        background: #173B6C;
+        align-self: flex-end;
+      }
+    `;
+    document.head.appendChild(style);
+
+    this.nub = document.createElement('div');
+    this.nub.id = 'social-guard-mascot-nub';
+    document.body.appendChild(this.nub);
+
+    this.nubSprite = document.createElement('img');
+    this.nubSprite.id = 'social-guard-mascot-nub-sprite';
+    this.nubSprite.src = chrome.runtime.getURL('assets/meerkat/meerkat-paw-print.png');
+    this.nub.appendChild(this.nubSprite);
+
+    this.nubMenu = document.createElement('div');
+    this.nubMenu.id = 'social-guard-mascot-nub-menu';
+    this.nub.appendChild(this.nubMenu);
+
+    // Without this, a click anywhere inside the menu (typing in the
+    // textarea/input, not just the action buttons -- which already stop
+    // their own propagation) bubbles up to the nub's own click listener
+    // below and incorrectly toggles it closed. The only way to close is
+    // clicking the nub (or the hi character once it's open) directly.
+    this.nubMenu.addEventListener('click', (e) => e.stopPropagation());
+
+    this.nub.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleNub();
+    });
+
+    // The nub itself hides while the hi character is showing (see
+    // _openNub) -- hiContainer becomes the close target instead, same
+    // "click the character to dismiss" rule the alert character follows.
+    // Guarded by _nubOpen so this doesn't make the plain one-shot enable-
+    // greeting (_playHiGreeting) clickable too -- only the nub-triggered
+    // reveal should be.
+    this.hiContainer.addEventListener('click', (e) => {
+      if (!this._nubOpen) return;
+      e.stopPropagation();
+      this._closeNub();
+    });
+
+    this._nubOpen = false;
+    this._renderNubButtons();
+  }
+
+  _renderNubButtons() {
+    this.nubMenu.innerHTML = '';
+    this.nubMenu.classList.remove('sg-nub-form-mode');
+
+    const analyzeBtn = document.createElement('button');
+    analyzeBtn.type = 'button';
+    analyzeBtn.className = 'sg-nub-action sg-nub-analyze';
+    analyzeBtn.textContent = 'Peekat Search';
+    analyzeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._renderNubAnalyzeForm();
+    });
+
+    const searchBtn = document.createElement('button');
+    searchBtn.type = 'button';
+    searchBtn.className = 'sg-nub-action sg-nub-websearch';
+    searchBtn.textContent = 'Web Search';
+    searchBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._renderNubSearchForm();
+    });
+
+    this.nubMenu.appendChild(analyzeBtn);
+    this.nubMenu.appendChild(searchBtn);
+  }
+
+  // Textarea -> the exact same analyzeNow() the right-click "Analyze with
+  // Peekat" context menu already calls -- just sourced from typed text
+  // instead of getSelectionText(). No separate display logic: this hands
+  // off entirely to the alert character's existing bubble/modal.
+  _renderNubAnalyzeForm() {
+    this.nubMenu.innerHTML = '';
+    this.nubMenu.classList.add('sg-nub-form-mode');
+
+    const textarea = document.createElement('textarea');
+    textarea.rows = 3;
+    textarea.placeholder = 'Paste or type text to analyze...';
+
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'button';
+    submitBtn.className = 'sg-nub-submit';
+    submitBtn.textContent = 'Analyze';
+    submitBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const text = textarea.value.trim();
+      if (!text) return;
+      this._closeNub();
+      this.analyzeNow(text.substring(0, 500));
+    });
+
+    this.nubMenu.appendChild(textarea);
+    this.nubMenu.appendChild(submitBtn);
+    textarea.focus();
+  }
+
+  // Text input -> the new /search relay (raw, un-reasoned results) -> the
+  // search drawer. Distinct from Peekat Search: no claim/finding framing,
+  // just a literal list of results to browse, same as any classic search.
+  _renderNubSearchForm() {
+    this.nubMenu.innerHTML = '';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.placeholder = 'Search the web...';
+
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'button';
+    submitBtn.className = 'sg-nub-submit';
+    submitBtn.textContent = 'Search';
+
+    const doSearch = () => {
+      const query = input.value.trim();
+      if (!query) return;
+      this._closeNub();
+      this.performWebSearch(query);
+    };
+    submitBtn.addEventListener('click', (e) => { e.stopPropagation(); doSearch(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.stopPropagation();
+      doSearch();
+    });
+
+    this.nubMenu.appendChild(input);
+    this.nubMenu.appendChild(submitBtn);
+    input.focus();
+  }
+
+  toggleNub() {
+    if (this._nubOpen) this._closeNub();
+    else this._openNub();
+  }
+
+  // The nub must never be visible/clickable at the same time as an active
+  // (or entering) alert -- both wanting the same screen space is exactly
+  // the overlap bug this fixes. Single source of truth for "should the nub
+  // be hidden right now", called from every place either condition changes.
+  _updateNubVisibility() {
+    const shouldHide = this._nubOpen || this.container.classList.contains('peeking');
+    this.nub.classList.toggle('sg-nub-hidden', shouldHide);
+  }
+
+  _openNub() {
+    this._nubOpen = true;
+    this._renderNubButtons();
+    this.nubMenu.classList.add('visible');
+    this._updateNubVisibility(); // the hi character is the close target while open, not the nub
+    this.hiContainer.classList.add('nub-active');
+
+    this.hiContainer.classList.remove('anim-hi-bounce-hide');
+    void this.hiContainer.offsetWidth; // force reflow so this (re)starts cleanly
+    this.hiContainer.classList.add('anim-hi-bounce-peek');
+  }
+
+  _closeNub() {
+    this._nubOpen = false;
+    this.nubMenu.classList.remove('visible');
+    this._updateNubVisibility();
+    this.hiContainer.classList.remove('nub-active');
+
+    this.hiContainer.classList.remove('anim-hi-bounce-peek');
+    void this.hiContainer.offsetWidth;
+    this.hiContainer.classList.add('anim-hi-bounce-hide');
+
+    // Anything that queued up while the nub tool had the user's attention
+    // gets a chance to show now that it's closed.
+    this.processQueue();
+  }
+
+  // ==========================================================================
+  // SEARCH DRAWER -- Web Search results, deliberately NOT the modal: a list
+  // of results to browse is a sidebar pattern, not a single-answer dialog
+  // (that's what the verdict modal already is). Slides in from an edge and
+  // coexists with the page underneath rather than covering it, unlike the
+  // modal's full backdrop. Shadow-hosted for the same reason the bubble/
+  // modal are -- a surface with this much content needs isolation from
+  // whatever CSS the host page throws at it, unlike the tiny nub/hi widgets.
+  // ==========================================================================
+
+  buildSearchDrawer() {
+    this.drawerHost = document.createElement('div');
+    this.drawerHost.id = 'social-guard-search-drawer-host';
+    document.body.appendChild(this.drawerHost);
+
+    const shadow = this.drawerHost.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <style>${this.fontFaceCSS()}</style>
+      <style>
+        .drawer {
+          position: fixed;
+          top: 0;
+          right: 0;
+          height: 100vh;
+          width: 340px;
+          max-width: 90vw;
+          background: #fff;
+          box-shadow: -4px 0 16px rgba(0, 0, 0, 0.15);
+          transform: translateX(100%);
+          transition: transform 0.3s ease;
+          z-index: 1000000;
+          display: flex;
+          flex-direction: column;
+          font-family: 'Anek Tamil', sans-serif;
+        }
+        .drawer.open {
+          transform: translateX(0);
+        }
+        .drawer-header {
+          background: #173B6C;
+          padding: 14px 18px;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          flex-shrink: 0;
+        }
+        .drawer-header span {
+          color: #FF9F1C;
+          font-family: 'Itim', cursive;
+          font-size: 18px;
+        }
+        .drawer-header button {
+          background: #415471;
+          border: none;
+          border-radius: 50%;
+          color: #fff;
+          width: 26px;
+          height: 26px;
+          cursor: pointer;
+          font-size: 15px;
+          line-height: 1;
+        }
+        .drawer-body {
+          padding: 16px 18px;
+          overflow-y: auto;
+          flex: 1;
+          scrollbar-width: thin;
+          scrollbar-color: #C9D6E5 transparent;
+        }
+        .drawer-body::-webkit-scrollbar {
+          width: 6px;
+        }
+        .drawer-body::-webkit-scrollbar-thumb {
+          background: #C9D6E5;
+          border-radius: 3px;
+        }
+        /* A sibling of drawer-body, not nested inside it -- same as the
+           modal's footer-bg being a direct child of .modal rather than
+           .modal-content, so it stays pinned at the bottom of the whole
+           panel instead of scrolling away with the results list. */
+        .drawer-footer-bg {
+          width: 100%;
+          position: absolute;
+          bottom: 0;
+          left: 0;
+          z-index: -1;
+        }
+        .result-card {
+          background: #F9F9F9;
+          border: 1px solid #F1F1F1;
+          border-radius: 12px;
+          padding: 12px 14px;
+          margin-bottom: 12px;
+          cursor: pointer;
+        }
+        .result-card .result-title {
+          display: block;
+          color: #173B6C;
+          font-weight: 700;
+          font-size: 14px;
+          text-decoration: none;
+          overflow-wrap: break-word;
+        }
+        .result-card p {
+          color: #4E4E4E;
+          font-size: 12.5px;
+          margin: 6px 0 0 0;
+          overflow-wrap: break-word;
+        }
+        .result-empty {
+          color: #8a95a5;
+          font-size: 13px;
+          text-align: center;
+          padding: 30px 10px;
+        }
+      </style>
+      <div class="drawer" id="sg-drawer">
+        <div class="drawer-header">
+          <span>Web Search</span>
+          <button id="sg-drawer-close" type="button" aria-label="Close">&times;</button>
+        </div>
+        <div class="drawer-body" id="sg-drawer-body"></div>
+        <img class="drawer-footer-bg" id="sg-drawer-footer-bg" alt="">
+      </div>
+    `;
+
+    this.drawerShadow = shadow;
+    shadow.getElementById('sg-drawer-footer-bg').src = chrome.runtime.getURL('assets/footer-design.png');
+    shadow.getElementById('sg-drawer-close').addEventListener('click', () => this.closeSearchDrawer());
+  }
+
+  performWebSearch(query) {
+    const body = this.drawerShadow.getElementById('sg-drawer-body');
+    body.innerHTML = '';
+    const loading = document.createElement('div');
+    loading.className = 'result-empty';
+    loading.textContent = 'Searching...';
+    body.appendChild(loading);
+    this.drawerShadow.getElementById('sg-drawer').classList.add('open');
+
+    chrome.runtime.sendMessage({ action: 'webSearch', query }, (response) => {
+      this.showSearchDrawer(response && Array.isArray(response.results) ? response.results : []);
+    });
+  }
+
+  showSearchDrawer(results) {
+    const body = this.drawerShadow.getElementById('sg-drawer-body');
+    body.innerHTML = '';
+
+    if (!results.length) {
+      const empty = document.createElement('div');
+      empty.className = 'result-empty';
+      empty.textContent = 'No results found.';
+      body.appendChild(empty);
+    } else {
+      results.forEach(r => {
+        const card = document.createElement('div');
+        card.className = 'result-card';
+
+        const link = document.createElement('a');
+        link.className = 'result-title';
+        link.href = r.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = r.title || r.url;
+
+        const snippet = document.createElement('p');
+        snippet.textContent = r.content || '';
+
+        card.appendChild(link);
+        card.appendChild(snippet);
+        // Clicking anywhere on the card opens it -- the link itself already
+        // does that for its own click, this just extends the hit target to
+        // the whole card instead of just the title text.
+        card.addEventListener('click', (e) => {
+          if (e.target === link) return;
+          window.open(r.url, '_blank', 'noopener,noreferrer');
+        });
+
+        body.appendChild(card);
+      });
+    }
+
+    this.drawerShadow.getElementById('sg-drawer').classList.add('open');
+  }
+
+  closeSearchDrawer() {
+    this.drawerShadow.getElementById('sg-drawer').classList.remove('open');
   }
 
   // ==========================================================================
@@ -847,12 +1385,38 @@ class Mascot {
               that from, so without repeating it here every non-Itim element
               (the paragraph text) was silently falling back to the host
               page's default serif font instead of Anek Tamil. */
+        /* Header/footer (incl. the decorative footer-bg image) stay pinned
+           in place -- only .modal-content scrolls internally now. Before,
+           .modal itself was the scroll container, so long content dragged
+           the header/footer/footer-bg along with it as it scrolled,
+           breaking the layout instead of just scrolling the text. */
         .modal {
             border-radius: 15px;
             overflow: hidden;
             max-height: 84vh;
-            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
             font-family: 'Anek Tamil', sans-serif;
+        }
+        .modal-header {
+            flex-shrink: 0;
+        }
+        .modal-content {
+            flex: 1 1 auto;
+            min-height: 0; /* required for a flex child to actually shrink/scroll instead of overflowing the flex container */
+            overflow-y: auto;
+            scrollbar-width: thin;
+            scrollbar-color: #C9D6E5 transparent;
+        }
+        .modal-content::-webkit-scrollbar {
+            width: 6px;
+        }
+        .modal-content::-webkit-scrollbar-thumb {
+            background: #C9D6E5;
+            border-radius: 3px;
+        }
+        .modal-footer {
+            flex-shrink: 0;
         }
         .modal-header span,
         .modal .content-section,
@@ -962,14 +1526,16 @@ class Mascot {
 
     // Verdict is intentionally excluded here -- only claim/finding are ever shown,
     // the user decides for themselves.
-    this.pages.forEach(page => body.appendChild(this.buildModalSection(page.label, page.text, page.cls, page.references)));
+    this.pages.forEach(page => {
+      const section = page.isReferences
+        ? this.buildReferencesSection(page.references)
+        : this.buildModalSection(page.label, page.text, page.cls);
+      body.appendChild(section);
+    });
   }
 
-  // Matches designs/modal.html's exact markup: <span>LABEL</span><p>text</p>,
-  // plus an optional list of source links (server-verified, not just
-  // model-asserted -- see server/index.py's /verdict) so the finding isn't
-  // just an unbacked AI claim.
-  buildModalSection(label, text, cls, references) {
+  // Matches designs/modal.html's exact markup: <span>LABEL</span><p>text</p>.
+  buildModalSection(label, text, cls) {
     const section = document.createElement('section');
     section.className = 'content-section';
 
@@ -983,27 +1549,39 @@ class Mascot {
     section.appendChild(labelEl);
     section.appendChild(textEl);
 
-    const refsEl = this._buildReferencesList(references);
-    if (refsEl) section.appendChild(refsEl);
+    return section;
+  }
+
+  // References get their own card now, not appended inside claim/finding --
+  // server-verified (not just model-asserted, see server/index.py's
+  // /verdict), so the finding isn't just an unbacked AI claim, but a
+  // genuinely different kind of content (a source list) from prose.
+  buildReferencesSection(references) {
+    const section = document.createElement('section');
+    section.className = 'content-section';
+
+    const labelEl = document.createElement('span');
+    labelEl.className = 'references';
+    labelEl.textContent = 'REFERENCES';
+    section.appendChild(labelEl);
+
+    const listEl = this._buildReferencesList(references);
+    if (listEl) section.appendChild(listEl);
 
     return section;
   }
 
   // Shared between the bubble and the modal so source links render
-  // identically in both places -- a plain bullet list, no icon needed.
+  // identically in both places -- just the bullet list, no icon needed.
+  // The "REFERENCES" label itself is rendered by the caller
+  // (buildReferencesSection / renderBubbleContent), same as claim/finding's
+  // label, so "label only on the first page" applies to references too
+  // instead of a second, redundant label baked in here.
   _buildReferencesList(references) {
     if (!references || !references.length) return null;
 
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'margin:10px 0 0 0;';
-
-    const label = document.createElement('p');
-    label.textContent = 'References:';
-    label.style.cssText = 'margin:0 0 4px 0; font-size:12.5px; font-weight:bold;';
-    wrap.appendChild(label);
-
     const list = document.createElement('ul');
-    list.style.cssText = 'margin:0; padding-left:18px; font-size:12.5px; display:flex; flex-direction:column; gap:4px;';
+    list.style.cssText = 'margin:8px 0 0 0; padding-left:18px; font-size:12.5px; display:flex; flex-direction:column; gap:4px;';
     references.forEach(ref => {
       const item = document.createElement('li');
       const link = document.createElement('a');
@@ -1016,16 +1594,15 @@ class Mascot {
       item.appendChild(link);
       list.appendChild(item);
     });
-    wrap.appendChild(list);
 
-    return wrap;
+    return list;
   }
 
-  // Renders label+text(+references) into an invisible probe -- same shadow
-  // root, classes, and width as the real bubble content box -- to check
-  // whether it fits within maxHeight without overflowing. Used to split long
-  // claim/finding text into continuation pages instead of scrolling.
-  _bubbleTextFits(label, cls, text, references, maxHeight) {
+  // Renders label+text into an invisible probe -- same shadow root, classes,
+  // and width as the real bubble content box -- to check whether it fits
+  // within maxHeight without overflowing. Used to split long claim/finding
+  // text into continuation pages instead of scrolling.
+  _bubbleTextFits(label, cls, text, maxHeight) {
     const contentEl = this.bubbleShadow.getElementById('sg-bubble-content');
     const probe = document.createElement('section');
     probe.className = 'content-section';
@@ -1038,8 +1615,28 @@ class Mascot {
     probe.appendChild(labelEl);
     probe.appendChild(document.createTextNode('  ' + text));
 
-    const refsEl = this._buildReferencesList(references);
-    if (refsEl) probe.appendChild(refsEl);
+    contentEl.parentElement.appendChild(probe);
+    const fits = probe.scrollHeight <= maxHeight;
+    probe.remove();
+    return fits;
+  }
+
+  // Same idea as _bubbleTextFits, but probing a references page (label +
+  // bullet list) instead of label + prose text.
+  _referencesFit(references, maxHeight) {
+    const contentEl = this.bubbleShadow.getElementById('sg-bubble-content');
+    const probe = document.createElement('section');
+    probe.className = 'content-section';
+    probe.style.cssText = 'position:absolute; visibility:hidden; max-height:none; height:auto; pointer-events:none;';
+    probe.style.width = contentEl.getBoundingClientRect().width + 'px';
+
+    const labelEl = document.createElement('span');
+    labelEl.className = 'references';
+    labelEl.textContent = 'REFERENCES';
+    probe.appendChild(labelEl);
+
+    const listEl = this._buildReferencesList(references);
+    if (listEl) probe.appendChild(listEl);
 
     contentEl.parentElement.appendChild(probe);
     const fits = probe.scrollHeight <= maxHeight;
@@ -1050,9 +1647,10 @@ class Mascot {
   // Splits one claim/finding section's text into word-boundary chunks that
   // each fit the bubble's max-height as their own page (binary search per
   // chunk via _bubbleTextFits), instead of scrolling inside a fixed box.
-  // References are attached to the last chunk if they still fit alongside
-  // it, otherwise pushed onto their own trailing page -- never dropped.
-  _paginateBubbleText(label, text, cls, references) {
+  // Only the first chunk carries the label -- continuation pages are just
+  // more of the same section's text, not a fresh "CLAIM:"/"FINDING:" each
+  // time.
+  _paginateBubbleText(label, text, cls) {
     // Search against a slight safety margin below the real 220px cap, not
     // the exact pixel boundary -- a candidate that measures right at the
     // edge during the probe can reflow a few px taller by render time
@@ -1068,7 +1666,7 @@ class Mascot {
       while (lo < hi) {
         const mid = Math.ceil((lo + hi) / 2);
         const candidate = words.slice(start, mid).join(' ');
-        if (this._bubbleTextFits(label, cls, candidate, null, MAX_HEIGHT)) lo = mid;
+        if (this._bubbleTextFits(label, cls, candidate, MAX_HEIGHT)) lo = mid;
         else hi = mid - 1;
       }
       chunks.push(words.slice(start, lo).join(' '));
@@ -1076,15 +1674,32 @@ class Mascot {
     }
     if (!chunks.length) chunks.push('');
 
-    const pages = chunks.map(chunk => ({ label, text: chunk, cls, references: undefined }));
+    return chunks.map((chunk, i) => ({ label, text: chunk, cls, isContinuation: i > 0 }));
+  }
 
-    if (references && references.length) {
-      const last = pages[pages.length - 1];
-      if (this._bubbleTextFits(label, cls, last.text, references, MAX_HEIGHT)) {
-        last.references = references;
-      } else {
-        pages.push({ label, text: '', cls, references });
+  // Splits the references list into pages that each fit the bubble's box,
+  // same binary-search idea as _paginateBubbleText but chunking references
+  // instead of words. Only the first page carries the "REFERENCES" label.
+  _paginateReferences(references) {
+    const MAX_HEIGHT = 220 - 20;
+    const pages = [];
+    let start = 0;
+
+    while (start < references.length) {
+      let lo = start + 1, hi = references.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (this._referencesFit(references.slice(start, mid), MAX_HEIGHT)) lo = mid;
+        else hi = mid - 1;
       }
+      pages.push({
+        label: 'REFERENCES',
+        cls: 'references',
+        text: '',
+        references: references.slice(start, lo),
+        isContinuation: start > 0,
+      });
+      start = lo;
     }
     return pages;
   }
@@ -1108,12 +1723,14 @@ class Mascot {
 
       // Matches designs/buble.html's exact markup:
       // <span class="claim">CLAIM: </span> &nbsp; text
-      const labelEl = document.createElement('span');
-      labelEl.className = page.cls;
-      labelEl.textContent = page.label + ': ';
-      contentEl.appendChild(labelEl);
-      contentEl.appendChild(document.createTextNode('  '));
-      contentEl.appendChild(document.createTextNode(page.text));
+      if (!page.isContinuation) {
+        const labelEl = document.createElement('span');
+        labelEl.className = page.cls;
+        labelEl.textContent = page.label + ': ';
+        contentEl.appendChild(labelEl);
+        contentEl.appendChild(document.createTextNode('  '));
+      }
+      if (page.text) contentEl.appendChild(document.createTextNode(page.text));
 
       const refsEl = this._buildReferencesList(page.references);
       if (refsEl) contentEl.appendChild(refsEl);
@@ -1243,6 +1860,7 @@ class Mascot {
   // it'll be called again on the next dismiss/timeout/visibility change/enqueue.
   processQueue() {
     if (!this.enabled) return;
+    if (this._nubOpen) return; // don't interrupt the nub tool with an unrelated alert
     if (this.container.classList.contains('peeking')) return;
     if (!this.queue.length) return;
 
@@ -1279,6 +1897,7 @@ class Mascot {
     this.renderBubbleContent();
 
     this.container.classList.add('peeking');
+    this._updateNubVisibility();
     this._playPeekIn(sprite);
 
     this.highlightElement(entry.element, {
@@ -1342,6 +1961,13 @@ class Mascot {
     const onEnd = (e) => {
       if (e.target !== this.container) return;
       this.container.removeEventListener('animationend', onEnd);
+      // If the character was clicked closed before this entrance animation
+      // even finished, .peeking is already gone by the time this fires --
+      // revealing the bubble now would show a stale peek the user already
+      // dismissed. The click-to-close (toggleBubble/_dismissCurrent) is the
+      // only true source of truth for "is this still showing", so just
+      // check it live rather than tracking a separate flag.
+      if (!this.container.classList.contains('peeking')) return;
       this.bubbleHost.classList.add('bubble-visible');
     };
     this.container.addEventListener('animationend', onEnd);
@@ -1423,6 +2049,7 @@ class Mascot {
     this.bubbleShadow.getElementById('sg-bubble-title').textContent = this.getDetectionMeta().label;
     this.renderBubbleContent();
     this.container.classList.add('peeking');
+    this._updateNubVisibility();
     this._playPeekIn(sprite);
   }
 
@@ -1436,6 +2063,7 @@ class Mascot {
   _dismissCurrent() {
     this._playPeekOut(this._spriteForType(this.detectionType));
     this.container.classList.remove('peeking');
+    this._updateNubVisibility();
     this.state = 'calm';
     this.currentEntry = null;
     this.currentElement = null;
@@ -1448,6 +2076,7 @@ class Mascot {
       this._dismissCurrent();
     } else if (this.state !== 'calm') {
       this.container.classList.add('peeking');
+      this._updateNubVisibility();
       this._playPeekIn(this._spriteForType(this.detectionType));
     }
   }
@@ -1479,6 +2108,7 @@ class Mascot {
 
     this.bubbleShadow.getElementById('sg-bubble-title').textContent = this.getDetectionMeta().label;
     this.container.classList.add('peeking');
+    this._updateNubVisibility();
     this._playPeekIn('suspicious'); // neutral entrance (slide family); sequences the bubble reveal after, same as any other alert
 
     this.learnMore(); // reuses the entire checking -> fetch /verdict -> paginate -> render pipeline as-is
@@ -1505,22 +2135,18 @@ class Mascot {
 
         this.pages = [];
         if (response.claim) this.pages.push({ label: 'CLAIM', text: response.claim, cls: 'claim' });
-        if (response.finding) {
-          this.pages.push({
-            label: 'FINDING',
-            text: response.finding,
-            cls: 'finding',
-            references: Array.isArray(response.references) ? response.references : [],
-          });
-        }
+        if (response.finding) this.pages.push({ label: 'FINDING', text: response.finding, cls: 'finding' });
+        const references = Array.isArray(response.references) ? response.references : [];
+        if (references.length) this.pages.push({ label: 'REFERENCES', isReferences: true, references });
         this.currentPage = 0;
 
         if (this.pages.length) {
           // The modal renders this.pages as-is (it scrolls fine on its own);
           // the bubble's fixed-height box can't, so long sections get split
-          // into continuation pages here instead.
+          // into continuation pages here instead -- references get their
+          // own pagination pass (chunked by reference, not by word).
           this.bubblePages = this.pages.flatMap(p =>
-            this._paginateBubbleText(p.label, p.text, p.cls, p.references)
+            p.isReferences ? this._paginateReferences(p.references) : this._paginateBubbleText(p.label, p.text, p.cls)
           );
           this.state = 'verdict';
           this.setSprite(response.is_good_news ? 'happy' : 'sad');

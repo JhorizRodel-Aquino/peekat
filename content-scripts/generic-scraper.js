@@ -293,7 +293,7 @@ setTimeout(() => {
     if (typeof scoreResponse.toxicity === 'number' && scoreResponse.toxicity > THRESHOLDS.toxicity) {
       signals.push({
         type: 'toxicity',
-        message: `Toxicity detected (${Math.round(scoreResponse.toxicity * 100)}%)`,
+        message: `Toxicity detected`,
         score: scoreResponse.toxicity,
         threshold: THRESHOLDS.toxicity,
       });
@@ -301,7 +301,7 @@ setTimeout(() => {
     if (typeof scoreResponse.misinformation === 'number' && scoreResponse.misinformation > THRESHOLDS.misinformation) {
       signals.push({
         type: 'misinformation',
-        message: `Potential misinformation (${Math.round(scoreResponse.misinformation * 100)}%)`,
+        message: `Potential misinformation`,
         score: scoreResponse.misinformation,
         threshold: THRESHOLDS.misinformation,
       });

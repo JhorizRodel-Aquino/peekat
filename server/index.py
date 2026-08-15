@@ -210,6 +210,37 @@ def _ollama_web_search(query, headers):
         return []
 
 
+@app.route('/search', methods=['POST', 'OPTIONS'])
+def search():
+    # "Web Search" -- a classic, un-reasoned search: reuses the same
+    # _ollama_web_search helper /verdict grounds its references with, just
+    # returned as-is with no LLM reasoning pass on top. Deliberately a
+    # separate, simpler endpoint from /verdict rather than a mode flag on it
+    # -- callers that just want a list of results to browse shouldn't pay
+    # for (or wait on) a chat completion they don't need.
+    if request.method == 'OPTIONS':
+        return '', 204
+
+    data = request.get_json()
+    query = data.get('query', '')
+
+    if not query:
+        return jsonify({'results': []})
+
+    ollama_key = os.getenv('OLLAMA_API_KEY', '')
+    headers = {'Content-Type': 'application/json'}
+    if ollama_key:
+        headers['Authorization'] = f'Bearer {ollama_key}'
+
+    results = _ollama_web_search(query[:200], headers)
+    return jsonify({
+        'results': [
+            {'title': r.get('title', ''), 'url': r.get('url', ''), 'content': (r.get('content') or '')[:300]}
+            for r in results
+        ]
+    })
+
+
 @app.route('/verdict', methods=['POST', 'OPTIONS'])
 def verdict():
     if request.method == 'OPTIONS':
