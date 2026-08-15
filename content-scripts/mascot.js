@@ -84,39 +84,96 @@ class Mascot {
   buildIcon() {
     const style = document.createElement('style');
     style.textContent = `
+      /* Wrapper only -- sized to shrink-wrap the sprite img inside it
+         (display: inline-block, no fixed box of its own) so it can also
+         host the bubble panel as a sibling, which an <img> itself can't
+         render as a child. Positioning/animation/z-index all live here;
+         the sprite img underneath just draws at its own natural aspect
+         ratio, nothing more. */
       #social-guard-mascot {
         position: fixed;
-        right: -100%;
-        bottom: 10px;
-        width: 80px;
-        height: 80px;
-        background-color: #fff;
-        background-size: contain;
-        background-repeat: no-repeat;
-        background-position: center;
-        border-radius: 8px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-        transition: right 0.4s ease-out, transform 0.2s;
+        bottom: 0;
+        right: 0;
+        display: inline-block;
+        transform-origin: bottom right;
+        transform: translateX(120%);
         z-index: 999999;
         cursor: pointer;
       }
       #social-guard-mascot:hover {
-        transform: scale(1.05);
+        filter: brightness(1.05);
       }
-      #social-guard-mascot.peeking {
-        right: 0;
+      #social-guard-mascot-sprite {
+        display: block;
+        height: 120px;
+        width: auto;
       }
+
+      /* Per-emotion entry/exit animations -- timings and keyframes copied
+         from designs/meerkat.html (shocked=fast, suspicious=slide,
+         scared=slowfreeze). thinking/happy/sad intentionally have none
+         -- they're swapped onto the character while it's already on screen
+         from the alert stage, not a fresh entry. Positioned at bottom:0/
+         right:0 per meerkat.html's base rule -- its per-image dvh offsets
+         there are only to stack the demo previews side by side. */
+      @keyframes fast-peek {
+        0%   { transform: translateX(100%) rotate(0deg); }
+        50%  { transform: translateX(0%) rotate(0deg); }
+        60%  { transform: translateX(4%) rotate(6deg); }
+        70%  { transform: translateX(-3%) rotate(-5deg); }
+        80%  { transform: translateX(2%) rotate(3deg); }
+        90%  { transform: translateX(-1%) rotate(-2deg); }
+        100% { transform: translateX(0%) rotate(0deg); }
+      }
+      @keyframes fast-hide {
+        0%   { transform: translateX(0%) rotate(0deg); }
+        10%  { transform: translateX(-1%) rotate(2deg); }
+        20%  { transform: translateX(2%) rotate(-3deg); }
+        30%  { transform: translateX(-3%) rotate(5deg); }
+        40%  { transform: translateX(4%) rotate(-6deg); }
+        50%  { transform: translateX(0%) rotate(0deg); }
+        100% { transform: translateX(100%) rotate(0deg); }
+      }
+      @keyframes slide-peek {
+        0%   { transform: translateX(100%) rotate(0deg); }
+        100% { transform: translateX(0%) rotate(0deg); }
+      }
+      @keyframes slide-hide {
+        0%   { transform: translateX(0%) rotate(0deg); }
+        100% { transform: translateX(100%) rotate(0deg); }
+      }
+      @keyframes slowfreeze-peek {
+        0%   { transform: translateX(100%) rotate(0deg); }
+        45%  { transform: translateX(50%) rotate(-18deg); }
+        55%  { transform: translateX(50%) rotate(-18deg); }
+        100% { transform: translateX(0%) rotate(0deg); }
+      }
+      @keyframes slowfreeze-hide {
+        0%   { transform: translateX(0%) rotate(0deg); }
+        45%  { transform: translateX(50%) rotate(-18deg); }
+        55%  { transform: translateX(50%) rotate(-18deg); }
+        100% { transform: translateX(100%) rotate(0deg); }
+      }
+      .anim-fast-peek       { animation: fast-peek 0.5s ease-out forwards; }
+      .anim-fast-hide       { animation: fast-hide 0.5s ease-in forwards; }
+      .anim-slide-peek      { animation: slide-peek 1s ease-in-out forwards; }
+      .anim-slide-hide      { animation: slide-hide 1s ease-in-out forwards; }
+      .anim-slowfreeze-peek { animation: slowfreeze-peek 2.2s ease-in-out forwards; }
+      .anim-slowfreeze-hide { animation: slowfreeze-hide 2s ease-in-out forwards; }
     `;
     document.head.appendChild(style);
 
     this.container = document.createElement('div');
     this.container.id = 'social-guard-mascot';
     document.body.appendChild(this.container);
+
+    this.spriteImg = document.createElement('img');
+    this.spriteImg.id = 'social-guard-mascot-sprite';
+    this.container.appendChild(this.spriteImg);
   }
 
   setSprite(type) {
-    const spriteUrl = chrome.runtime.getURL(`mascot/sprites/${type}.png`);
-    this.container.style.backgroundImage = `url('${spriteUrl}')`;
+    this.spriteImg.src = chrome.runtime.getURL(`assets/meerkat/${type}.png`);
   }
 
   // ==========================================================================
@@ -377,18 +434,28 @@ class Mascot {
       #social-guard-mascot-bubble-host {
         position: absolute;
         left: -336px;
-        bottom: 0;
+        bottom: 5px;
         width: 320px;
         max-width: 90vw;
         opacity: 0;
-        transform: translateY(10px);
-        transition: opacity 0.3s, transform 0.3s;
+        transform: translateX(40px);
+        transition: opacity 0.2s ease-in, transform 0.2s ease-in;
         pointer-events: none;
       }
-      #social-guard-mascot.peeking #social-guard-mascot-bubble-host {
+      /* .bubble-visible is added by JS only once the character's own peek-in
+         animation finishes (see _playPeekIn) -- meerkat animates in first,
+         then the bubble fades in after, not simultaneously. Removing the
+         class falls back to the base rule above, which has its own
+         transition for a quick close. */
+      #social-guard-mascot-bubble-host.bubble-visible {
         opacity: 1;
-        transform: translateY(0);
+        transform: translateX(0);
         pointer-events: auto;
+        animation: bubble-fade-left 0.35s ease-out forwards;
+      }
+      @keyframes bubble-fade-left {
+        0%   { opacity: 0; transform: translateX(40px); }
+        100% { opacity: 1; transform: translateX(0); }
       }
     `;
     document.head.appendChild(anchorStyle);
@@ -442,7 +509,7 @@ class Mascot {
         background: rgba(10, 10, 16, 0.62);
         backdrop-filter: blur(8px) saturate(140%);
         -webkit-backdrop-filter: blur(8px) saturate(140%);
-        z-index: 999998;
+        z-index: 1000000; /* above the mascot/bubble (999999) -- modal must sit on top */
         opacity: 0;
         visibility: hidden;
         transition: opacity 0.25s ease, visibility 0s linear 0.25s;
@@ -894,12 +961,14 @@ class Mascot {
     this.alertReason = isMulti ? '⚠️ Multiple Issues Detected' : this._reasonForType(this.detectionType);
     this.alertMessage = entry.signals.map(s => s.message).join(' ');
 
-    this.setSprite(this._spriteForType(this.detectionType));
+    const sprite = this._spriteForType(this.detectionType);
+    this.setSprite(sprite);
 
     this.bubbleShadow.getElementById('sg-bubble-title').textContent = this.getDetectionMeta().label;
     this.renderBubbleContent();
 
     this.container.classList.add('peeking');
+    this._playPeekIn(sprite);
 
     this.highlightElement(entry.element, {
       detectionType: this.detectionType,
@@ -910,9 +979,9 @@ class Mascot {
   }
 
   _spriteForType(type) {
-    if (type === 'multi' || type === 'ai-media') return 'shocked';
-    if (type === 'toxicity') return 'scared';
-    return 'suspicious'; // misinformation, and the default
+    if (type === 'multi') return 'shocked'; // 2+ signals combined -- outranks any single one
+    if (type === 'toxicity') return 'scared'; // bad words
+    return 'suspicious'; // ai-media and misinformation both read as "something's off here", and the default
   }
 
   _reasonForType(type) {
@@ -920,6 +989,60 @@ class Mascot {
     if (type === 'misinformation') return '🤔 Possible Misinformation';
     if (type === 'ai-media') return '🤖 AI-Generated Media';
     return '';
+  }
+
+  // Which designs/meerkat.html animation family a sprite uses. thinking/
+  // happy/sad return null on purpose -- they're swapped onto the
+  // character while it's already on screen (Learn more / verdict), never a
+  // fresh entry, so they get no peek/hide animation of their own.
+  _animFamilyForSprite(sprite) {
+    if (sprite === 'shocked') return 'fast';
+    if (sprite === 'suspicious') return 'slide';
+    if (sprite === 'scared') return 'slowfreeze';
+    return null;
+  }
+
+  _clearPeekAnimClasses() {
+    this.container.classList.remove(
+      'anim-fast-peek', 'anim-fast-hide',
+      'anim-slide-peek', 'anim-slide-hide',
+      'anim-slowfreeze-peek', 'anim-slowfreeze-hide'
+    );
+  }
+
+  // Plays the character's entry animation for the given sprite, then reveals
+  // the bubble only once that finishes -- meerkat animates in first, bubble
+  // fades in after, never simultaneously.
+  _playPeekIn(sprite) {
+    const family = this._animFamilyForSprite(sprite);
+    this._clearPeekAnimClasses();
+    this.bubbleHost.classList.remove('bubble-visible');
+
+    if (!family) {
+      // No character animation for this sprite -- nothing to sequence after.
+      this.bubbleHost.classList.add('bubble-visible');
+      return;
+    }
+
+    void this.container.offsetWidth; // force reflow so the animation (re)starts
+    this.container.classList.add(`anim-${family}-peek`);
+
+    const onEnd = (e) => {
+      if (e.target !== this.container) return;
+      this.container.removeEventListener('animationend', onEnd);
+      this.bubbleHost.classList.add('bubble-visible');
+    };
+    this.container.addEventListener('animationend', onEnd);
+  }
+
+  // Plays the character's exit animation for whatever emotion was showing.
+  _playPeekOut(sprite) {
+    const family = this._animFamilyForSprite(sprite);
+    this.bubbleHost.classList.remove('bubble-visible');
+    this._clearPeekAnimClasses();
+    if (!family) return;
+    void this.container.offsetWidth;
+    this.container.classList.add(`anim-${family}-hide`);
   }
 
   // Cheap, good-enough identity for "is this the same logical post/comment
@@ -973,10 +1096,12 @@ class Mascot {
     this.pages = [];
     this.currentPage = 0;
 
-    this.setSprite(this._spriteForType(data.detectionType));
+    const sprite = this._spriteForType(data.detectionType);
+    this.setSprite(sprite);
     this.bubbleShadow.getElementById('sg-bubble-title').textContent = this.getDetectionMeta().label;
     this.renderBubbleContent();
     this.container.classList.add('peeking');
+    this._playPeekIn(sprite);
   }
 
   // The ONLY place a peek ends -- exclusively reached by clicking the
@@ -987,6 +1112,7 @@ class Mascot {
   // nothing gets scored while a peek is up, so there's usually nothing
   // queued yet at this point).
   _dismissCurrent() {
+    this._playPeekOut(this._spriteForType(this.detectionType));
     this.container.classList.remove('peeking');
     this.state = 'calm';
     this.currentEntry = null;
@@ -999,6 +1125,7 @@ class Mascot {
       this._dismissCurrent();
     } else if (this.state !== 'calm') {
       this.container.classList.add('peeking');
+      this._playPeekIn(this._spriteForType(this.detectionType));
     }
   }
 
@@ -1015,9 +1142,10 @@ class Mascot {
       text: this.currentFlaggedText
     }, (response) => {
       if (response && response.claim) {
-        // verdict/is_good_news come back from the server too but aren't shown here --
-        // verdict is intentionally never rendered (the user decides for themselves),
-        // is_good_news is reserved for later use.
+        // verdict is intentionally never rendered (the user decides for
+        // themselves) -- but is_good_news now drives which face shows once
+        // the verdict is actually in, same idea as the detection-type sprite
+        // for the initial alert.
         this.currentVerdict = response.verdict;
 
         this.pages = [];
@@ -1034,9 +1162,11 @@ class Mascot {
 
         if (this.pages.length) {
           this.state = 'verdict';
+          this.setSprite(response.is_good_news ? 'happy' : 'sad');
         } else {
           this.state = 'alert';
           this.alertMessage = 'No details available. Try again.';
+          this.setSprite(this._spriteForType(this.detectionType));
         }
       } else {
         this.state = 'alert';
