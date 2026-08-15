@@ -838,14 +838,15 @@ class Mascot {
       action: 'fetchVerdict',
       text: this.currentFlaggedText
     }, (response) => {
-      if (response && response.verdict) {
+      if (response && response.claim) {
+        // verdict/is_good_news come back from the server too but aren't shown here --
+        // verdict is intentionally never rendered (the user decides for themselves),
+        // is_good_news is reserved for later use.
         this.currentVerdict = response.verdict;
 
-        // Verdict is parsed out but never rendered -- the user decides for themselves.
-        const parts = this.splitVerdict(response.verdict);
         this.pages = [];
-        if (parts.claim) this.pages.push({ label: 'CLAIM', text: parts.claim, cls: 'claim' });
-        if (parts.finding) this.pages.push({ label: 'FINDING', text: parts.finding, cls: 'finding' });
+        if (response.claim) this.pages.push({ label: 'CLAIM', text: response.claim, cls: 'claim' });
+        if (response.finding) this.pages.push({ label: 'FINDING', text: response.finding, cls: 'finding' });
         this.currentPage = 0;
 
         if (this.pages.length) {
@@ -861,42 +862,6 @@ class Mascot {
       }
       this.renderBubbleContent();
     });
-  }
-
-  splitVerdict(raw) {
-    // Strip numbered-list markers ("1. ", "2. ", "3. ") wherever they occur, not just at
-    // line starts -- otherwise a marker like "2." reads as its own sentence (ends in ".",
-    // followed by a capitalized word) and the fallback splitter below chops it off on its
-    // own, leaving e.g. finding === "2.".
-    const cleaned = raw.replace(/\*\*/g, '').replace(/(^|\s)\d+\.\s+/g, '$1').trim();
-
-    // Prefer explicit "Claim:"/"Finding:"/"Verdict:" labels if the model included them,
-    // whether they're on their own line or just start a new sentence in one paragraph.
-    const labelRe = /(?:^|\n|[.!?]\s+)\s*(claim|finding|verdict)\s*:\s*/gi;
-    const labelMatches = [...cleaned.matchAll(labelRe)];
-    if (labelMatches.length >= 2) {
-      const parts = {};
-      labelMatches.forEach((m, i) => {
-        const label = m[1].toLowerCase();
-        const start = m.index + m[0].length;
-        const end = i + 1 < labelMatches.length ? labelMatches[i + 1].index : cleaned.length;
-        parts[label] = cleaned.slice(start, end).trim();
-      });
-      return parts;
-    }
-
-    // The model often drops the labels but still follows the "3 sentences" instruction -
-    // fall back to splitting positionally: sentence 1 = claim, 2 = finding, rest = verdict.
-    const sentences = cleaned
-      .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
-      .map(s => s.trim())
-      .filter(Boolean);
-
-    return {
-      claim: sentences[0] || cleaned,
-      finding: sentences[1] || '',
-      verdict: sentences.slice(2).join(' '),
-    };
   }
 }
 

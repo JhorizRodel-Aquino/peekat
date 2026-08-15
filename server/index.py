@@ -4,6 +4,7 @@ from detoxify import Detoxify
 from transformers import pipeline
 from PIL import Image
 from io import BytesIO
+import json
 import os
 from dotenv import load_dotenv
 
@@ -196,7 +197,7 @@ def verdict():
     text = data.get('text', '')
 
     if not text:
-        return jsonify({'verdict': 'No text provided'})
+        return jsonify({'error': 'No text provided'})
 
     try:
         import requests
@@ -205,14 +206,19 @@ def verdict():
         ollama_url = os.getenv('OLLAMA_CLOUD_URL', 'https://ollama.com/api/chat')
         ollama_key = os.getenv('OLLAMA_API_KEY', '')
 
-        prompt = f"""Analyze this social media text. Respond in exactly 3 sentences:
+        # JSON-mode: the model returns structured fields directly, so the frontend
+        # no longer has to regex-parse a 3-sentence paragraph. verdict/is_good_news
+        # aren't consumed by the UI yet (verdict is intentionally never shown -- the
+        # user decides for themselves) but are kept in the response shape for later use.
+        prompt = f"""Analyze this social media text. Respond with a single JSON object only, no other text:
 1. Claim: What does the text claim?
 2. Finding: What did you find about this claim?
 3. Verdict: Is it true, false, or unverifiable?
+4. Is it a good news?
 
 Text: "{text[:300]}"
 
-Response:"""
+Response: {{"claim": "...", "finding": "...", "verdict": "...", "is_good_news": true}}"""
 
         headers = {'Content-Type': 'application/json'}
         if ollama_key:
@@ -223,23 +229,37 @@ Response:"""
             json={
                 'model': 'gpt-oss:120b',
                 'messages': [{'role': 'user', 'content': prompt}],
+                'format': 'json',
                 'stream': False
             },
             headers=headers,
             timeout=15
         )
 
-        if response.status_code == 200:
-            verdict_text = response.json().get('message', {}).get('content', 'Unable to analyze').strip()
-            return jsonify({'verdict': verdict_text})
-        else:
-            return jsonify({'verdict': f'Service error (HTTP {response.status_code})'})
+        if response.status_code != 200:
+            return jsonify({'error': f'Service error (HTTP {response.status_code})'})
+
+        raw_content = response.json().get('message', {}).get('content', '')
+        try:
+            parsed = json.loads(raw_content)
+        except (json.JSONDecodeError, TypeError):
+            return jsonify({'error': 'Model returned invalid JSON'})
+
+        return jsonify({
+            'claim': parsed.get('claim', ''),
+            'finding': parsed.get('finding', ''),
+            'verdict': parsed.get('verdict', ''),
+            'is_good_news': parsed.get('is_good_news')
+        })
 
     except Exception as e:
         print(f"[Error] /verdict failed: {e}")
-        return jsonify({'verdict': f'Error: {str(e)}'})
+        return jsonify({'error': str(e)})
 
 if __name__ == '__main__':
     port = int(os.getenv('PORT', 3000))
     print(f"[Social Guard Server] Starting on http://localhost:{port}")
-    app.run(debug=False, host='localhost', port=port)
+    # threaded=True lets /score, /score-image, and /verdict run concurrently instead
+    # of queuing behind each other -- safe here because PyTorch's tensor ops release
+    # the GIL during compute, so the model calls get genuine parallelism from threads.
+    app.run(debug=False, host='localhost', port=port, threaded=True)

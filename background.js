@@ -46,17 +46,25 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request.action === 'fetchVerdict') {
-    // Layer 2: call /verdict endpoint for Ollama reasoning
+    // Layer 2: call /verdict endpoint for Ollama reasoning (returns structured
+    // claim/finding/verdict/is_good_news directly -- no frontend parsing needed)
     fetch(`${SERVER_URL}/verdict`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: request.text })
     })
       .then(r => r.json())
-      .then(data => sendResponse({ verdict: data.verdict }))
+      .then(data => {
+        sendResponse({
+          claim: data.claim,
+          finding: data.finding,
+          verdict: data.verdict,
+          is_good_news: data.is_good_news
+        });
+      })
       .catch(err => {
         console.error('[Background] /verdict call failed:', err);
-        sendResponse({ verdict: null });
+        sendResponse({ claim: null });
       });
 
     return true;
