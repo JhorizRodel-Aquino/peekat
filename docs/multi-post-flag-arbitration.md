@@ -1,0 +1,47 @@
+# Multi-Post Flag Arbitration + Persistent Highlighting
+
+## Context
+
+Peekat's mascot is a single floating widget shared across the whole page — every flagged post/image competes for the same UI. Right now `flag()` (`content-scripts/mascot.js:783`) has no queue: it's gated only by `globalCooldown` (3000ms) and a "don't clobber an in-flight checking/verdict" check. When multiple posts intersect and get flagged in a burst — likely now that `threaded=True` lets `/score` and `/score-image` resolve concurrently instead of queuing on the server — whichever `flag()` call wins the race is shown, and every other flag that lands inside the 3s cooldown window is **silently dropped**, never shown to the user at all. There's also no lasting record on the page itself, and text/image detections for the same post are completely uncorrelated (an `<img>` doesn't know which post-text container it belongs to), so a toxic-text-plus-AI-image post shows up as two unrelated competing alerts instead of one.
+
+This plan (converged across the conversation) covers: (1) which post "wins" when several are visible/flagged at once, (2) smoothing "one peek, then suddenly another peek", (3) persistently highlighting flagged content on the page, and (4) correlating an image to the post it lives in so text+image signals for the same post combine into one alert.
+
+## Design
+
+1. **One persistent queue for the whole page, never dropped from.** Every finalized flag pushes onto `mascot.queue`. Nothing is evicted — an item just waits until picked.
+2. **"Pick next" always prefers what's currently on screen.** Each queued item tracks its own live visibility. When the mascot is free, it picks the highest-severity item among those *currently visible*; if none are visible, it waits. This alone produces the earlier-agreed behavior: flag a few posts → scroll to new content → new flags there take over → scroll back → the earlier unshown ones resume, with no explicit pause/resume bookkeeping.
+3. **Severity ranking, not arrival order.** Toxicity/misinformation/ai-generated have different thresholds (0.6/0.5/0.7) and aren't directly comparable, so rank by normalized margin-over-threshold: `(score - threshold) / (1 - threshold)`.
+4. **2+ signals on one post → `multi` → shocked sprite, always outranks single-signal flags.** This subsumes the old `'both'` (toxicity+misinformation) detection type — any combination of 2 or more of {toxicity, misinformation, ai-media} on the same post now maps to `multi`, not just the text-only pair.
+5. **Advance on the user's tap, not a timer.** The queue moves to the next item when the user dismisses the current peek. A 20s untouched-fallback auto-advances so an ignored peek doesn't stall the queue.
+6. **Border applied in lockstep with what's currently shown**, not eagerly for the whole queue — applied the moment an item becomes the one the mascot is actively displaying, and persists after dismissal (borders accumulate across a session).
+7. **Live visibility tracking.** Once something is queued, its `IntersectionObserver` keeps running (today the code does `processedElements.add()` and stops caring) so the queue always knows which entries are currently on-screen for step 2.
+8. **Image ↔ post correlation via `closest()`.** The image-observer remains the sole trigger for `/score-image` calls. When an image is found, `img.closest(postSelectors)` (the same selector list the text observer already uses) finds its owning post container. Found → the image's result feeds into that post's combined decision instead of becoming its own alert. Not found (true orphan, e.g. a standalone/lightbox image) → scored and queued independently, exactly like the current `ai-media` flow, bordered on the image itself.
+9. **Post-level decision, made once.** When a post's text scores back, synchronously scan the container for *currently-present* qualifying images (same size/`data:` filters as the image-observer). Zero found → finalize immediately from text alone (the common case is unaffected, no added latency). One or more found → wait for text plus every one of those images' results before finalizing one combined queue entry for the whole post, bordering the post container. A 3s safety timeout finalizes with whatever's arrived so far, in case an image lower in a tall post hasn't scrolled into view yet to trigger its own scoring. Images that appear later (lazy-loaded after this scan) aren't waited on — the image-observer scores them independently and, since `closest()` still finds the post, they fold into it if it hasn't finalized yet, otherwise stand alone.
+10. **Multi-image aggregation: OR, not average.** If at least one correlated image is AI-generated, the whole post is flagged `ai-media` (using that image's confidence in the message), combined with any text signal for the severity/`multi` ranking in point 4.
+11. **Orphan images stay solo.** No matching post ancestor → scored via `/score-image` alone, queued/bordered independently, no text pairing attempted (matches today's behavior).
+
+## Changes
+
+### 1. `content-scripts/mascot.js`
+- Remove `globalCooldown`/`lastAlertTime`. Change the flag entry point to accept a combined shape — `{signals: [{type, message, score, threshold}], element, text}` — instead of today's flat `(text, detectionType, message, element)`. Compute severity per signal (margin-over-threshold) and push `{...,element, isVisible, severity: max(signal severities)}` onto `this.queue` (never evicted), then call `processQueue()`.
+- `processQueue()`: if idle (not `peeking`), pick the highest-severity queue entry with `isVisible === true`; if none visible, do nothing. Render it (sprite: `signals.length >= 2 ? 'shocked' (multi)` : today's per-type mapping), apply its highlight border via a new `highlightElement()` call, remove it from the queue, and start the 20s fallback timer.
+- The bubble's existing close/dismiss handler calls `processQueue()` after teardown so the next visible item takes over; the fallback timer does the same on expiry (cleared on manual dismiss).
+- Update `getDetectionMeta()` (line ~648): replace `both` with `multi: { label: 'Multiple Issues Detected' }`.
+- New public entry point `enqueue({element, text, signals})` replaces the old `flag()`; new `setElementVisibility(element, isVisible)` lets `generic-scraper.js` report live intersection changes without owning the queue itself.
+- `highlightElement(element, verdictData)`, the `WeakMap<element, verdictData>`, the highlight CSS injection, and `reopenFlag(element)` (plus its delegated `document` click listener) all live in `mascot.js`, not `generic-scraper.js` — `mascot.js` already owns the exact moment an item is shown (`processQueue()`/the internal show-entry step), so highlighting from inside that same method avoids a cross-file callback for no benefit.
+
+### 2. `content-scripts/generic-scraper.js`
+- Both observers keep running after first detection instead of being one-shot (`processedElements` currently makes them fire-once) — call `window.mascot.setElementVisibility(element, isIntersecting)` on every subsequent intersection-change instead of ignoring repeats.
+- Text observer: on `/score` response, scan `entry.target.querySelectorAll('img')` with the existing size/`data:` filters to build the set of images to wait on. Zero → build the combined signal list from text alone and call `window.mascot.enqueue(...)` immediately. One or more → store a pending-post record (`{textResult, expectedImages: Set<src>, receivedImages: Map}`) keyed by the container element, start the 3s safety timeout, and only call `enqueue()` once every expected image has resolved (or the timeout fires).
+- Image observer: on `/score-image` response, resolve `img.closest(postSelectors)`. If it matches a pending-post record, fill in that image's result there (triggering finalization if it completes the set). Otherwise, treat as a standalone `ai-media` flag exactly as today, calling `enqueue()` directly for just that image.
+
+### 3. Highlight CSS
+Injected into the **host page's** `document.head` as a real stylesheet from `mascot.js`'s `buildHighlightStyles()` — same light-DOM injection pattern `buildIcon()` already uses (not the shadow-DOM-scoped pattern `buildBubble()`/`buildModal()` use, which wouldn't reach page elements at all). A `.sg-flagged` base rule (outline, not border, so it doesn't disturb the host page's layout/box model) plus per-type color modifiers.
+
+## Verification
+1. Manually simulate a burst via the browser console (multiple flag calls with different signal combos), confirm all eventually show, in severity order among currently-visible ones, and multi-signal ones use the shocked sprite.
+2. Real feed: flag several posts in one viewport, dismiss the first, confirm the second appears bordered and the first border persists. Scroll to new content before the queue empties, confirm new flags there take priority; scroll back, confirm the earlier ones resume.
+3. A post with a toxic caption and an AI-generated image: confirm it produces exactly one combined `multi`/shocked alert bordering the post container, not two competing alerts.
+4. A post with no image: confirm no added latency (flags immediately from text alone).
+5. A standalone image with no post ancestor: confirm it's still scored and flagged solo.
+6. Leave a peek untouched 20s, confirm auto-advance. Click an already-dismissed bordered element, confirm the modal reopens with its specific stored verdict.

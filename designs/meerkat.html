@@ -9,27 +9,31 @@
 
     img {
         position: fixed;
-        right: -7px;
+        bottom: 0; 
+        right: 0;
         max-height: 25%;
         transform-origin: bottom right;
     }
 
-    #img1 { bottom: 0; }
-    #img2 { bottom: 25vh; }
-    #img3 { bottom: 50vh; }
-    #img4 { bottom: 75vh; }
+    #img1 { 
+        max-height: 30%; 
+        rotate: -15deg;
+        transform: translateX(25%) translateY(15%);
+    }
+    #img2 { bottom: 25dvh; }
+    #img3 { bottom: 50dvh; }
+    #img4 { bottom: 75dvh; }
 
     /* ---------- 1. BOUNCE ---------- */
     @keyframes bounce-peek {
-        0%   { transform: translateX(100%) rotate(0deg); }
-        60%  { transform: translateX(-8%) rotate(-15deg); }
-        80%  { transform: translateX(3%) rotate(-4deg); }
-        100% { transform: translateX(0%) rotate(0deg); }
+        0%   { transform: translateX(120%) rotate(0deg) translateY(15%); }
+        60%  { transform: translateX(35%) rotate(-10deg) translateY(15%); }
+        100% { transform: translateX(40%) rotate(-8deg) translateY(15%); }
     }
     @keyframes bounce-hide {
-        0%   { transform: translateX(0%) rotate(0deg); }
-        20%  { transform: translateX(-8%) rotate(-15deg); }
-        100% { transform: translateX(100%) rotate(0deg); }
+        0%   { transform: translateX(40%) rotate(-8deg) translateY(15%); }
+        40%  { transform: translateX(35%) rotate(-13deg) translateY(15%); }
+        100% { transform: translateX(120%) rotate(0deg) translateY(15%); }
     }
 
     /* ---------- 2. SUDDEN / FAST ---------- */
