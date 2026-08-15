@@ -7,11 +7,13 @@ class Mascot {
     this.verdictByElement = new WeakMap(); // element -> stored verdict data, for reopenFlag()
     this.verdictByFingerprint = new Map(); // content fingerprint -> stored verdict data, survives DOM node replacement (virtualized feeds unmount/remount the same logical post under a brand new element)
     this.currentEntry = null; // the queue entry currently being shown, if any
+    this.currentElement = null; // which flagged page element is currently displayed, from either the queue or a reopened highlight -- see reopenFlag()
     this.currentFlaggedText = '';
     this.currentVerdict = '';
     this.alertReason = '';
     this.alertMessage = '';
-    this.pages = []; // [{ label: 'CLAIM', text, cls: 'claim' }, ...] -- verdict is deliberately never added here
+    this.pages = []; // [{ label: 'CLAIM', text, cls: 'claim' }, ...] -- verdict is deliberately never added here. Full/unsplit -- the modal renders this directly since it scrolls fine on its own.
+    this.bubblePages = []; // same content as this.pages, but long sections split into continuation pages that each fit the bubble's fixed-height box (see _paginateBubbleText) -- the bubble renders this instead, no internal scrollbar.
     this.currentPage = 0;
     this.init();
   }
@@ -275,6 +277,7 @@ class Mascot {
         .bubble .content-section p {
             font-size: 15px;
             margin: 5px 0 0 0;
+            white-space: pre-line;
         }
 
         .bubble-footer {
@@ -370,7 +373,8 @@ class Mascot {
             color: #4E4E4E;
             cursor: pointer;
             max-height: 220px;
-            overflow-y: auto;
+            box-sizing: border-box; /* so 220px is the true total box height (incl. the 15px padding above/below), matching what _bubbleTextFits measures against */
+            overflow: hidden;
         }
         .bubble-header {
             cursor: pointer;
@@ -380,11 +384,12 @@ class Mascot {
             font-family: 'Itim', cursive;
         }
         .btn {
-            display: inline-flex;
+            display: flex;
             align-items: center;
             justify-content: center;
             line-height: normal;
-            margin-top: 8px;
+            width: fit-content;
+            margin: 8px auto 0;
         }
         .btn:disabled {
             background-color: #ccc;
@@ -725,19 +730,22 @@ class Mascot {
     this.modalShadow = shadow;
     shadow.getElementById('sg-modal-footer-bg').src = chrome.runtime.getURL('assets/footer-design.png');
 
-    shadow.getElementById('sg-modal-close').addEventListener('click', () => this.hideModal());
-    shadow.getElementById('sg-modal-ok').addEventListener('click', () => this.hideModal());
+    shadow.getElementById('sg-modal-close').addEventListener('click', () => this._closeModalKeepAlert());
+    shadow.getElementById('sg-modal-ok').addEventListener('click', () => this._closeModalAndDismiss());
 
     // Clicking the dark backdrop (but not the card itself, which lives in the
-    // shadow tree below modalCardHost) closes the modal.
+    // shadow tree below modalCardHost) closes the modal the same way the X does.
     this.modal.addEventListener('click', (e) => {
-      if (e.target === this.modal) this.hideModal();
+      if (e.target === this.modal) this._closeModalKeepAlert();
     });
   }
 
   showModal() {
     this.renderModalBody();
     this.modal.classList.add('active');
+    // The modal shows the same claim/finding -- the bubble stays redundant
+    // underneath it until the modal closes.
+    this.bubbleHost.classList.remove('bubble-visible');
     this._prevBodyOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
   }
@@ -745,6 +753,20 @@ class Mascot {
   hideModal() {
     this.modal.classList.remove('active');
     document.body.style.overflow = this._prevBodyOverflow || '';
+  }
+
+  // Closing via the X or the backdrop isn't a confirmation -- the alert/
+  // verdict is still live, so just return to the collapsed bubble view.
+  _closeModalKeepAlert() {
+    this.hideModal();
+    if (this.state !== 'calm') this.bubbleHost.classList.add('bubble-visible');
+  }
+
+  // "Got It!" is the user confirming they've seen the verdict -- fully
+  // dismiss the meerkat, same as clicking the character itself.
+  _closeModalAndDismiss() {
+    this.hideModal();
+    this._dismissCurrent();
   }
 
   getDetectionMeta() {
@@ -794,23 +816,110 @@ class Mascot {
     section.appendChild(labelEl);
     section.appendChild(textEl);
 
-    if (references && references.length) {
-      const refsEl = document.createElement('p');
-      refsEl.style.cssText = 'margin:10px 0 0 0; font-size:12.5px; display:flex; flex-direction:column; gap:4px;';
-      references.forEach(ref => {
-        const link = document.createElement('a');
-        link.href = ref.url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = `🔗 ${ref.title || ref.url}`;
-        link.style.cssText = 'color:#173B6C; text-decoration:underline;';
-        link.addEventListener('click', (e) => e.stopPropagation());
-        refsEl.appendChild(link);
-      });
-      section.appendChild(refsEl);
-    }
+    const refsEl = this._buildReferencesList(references);
+    if (refsEl) section.appendChild(refsEl);
 
     return section;
+  }
+
+  // Shared between the bubble and the modal so source links render
+  // identically in both places -- a plain bullet list, no icon needed.
+  _buildReferencesList(references) {
+    if (!references || !references.length) return null;
+
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'margin:10px 0 0 0;';
+
+    const label = document.createElement('p');
+    label.textContent = 'References:';
+    label.style.cssText = 'margin:0 0 4px 0; font-size:12.5px; font-weight:bold;';
+    wrap.appendChild(label);
+
+    const list = document.createElement('ul');
+    list.style.cssText = 'margin:0; padding-left:18px; font-size:12.5px; display:flex; flex-direction:column; gap:4px;';
+    references.forEach(ref => {
+      const item = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = ref.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = ref.title || ref.url;
+      link.style.cssText = 'color:#173B6C; text-decoration:underline;';
+      link.addEventListener('click', (e) => e.stopPropagation());
+      item.appendChild(link);
+      list.appendChild(item);
+    });
+    wrap.appendChild(list);
+
+    return wrap;
+  }
+
+  // Renders label+text(+references) into an invisible probe -- same shadow
+  // root, classes, and width as the real bubble content box -- to check
+  // whether it fits within maxHeight without overflowing. Used to split long
+  // claim/finding text into continuation pages instead of scrolling.
+  _bubbleTextFits(label, cls, text, references, maxHeight) {
+    const contentEl = this.bubbleShadow.getElementById('sg-bubble-content');
+    const probe = document.createElement('section');
+    probe.className = 'content-section';
+    probe.style.cssText = 'position:absolute; visibility:hidden; max-height:none; height:auto; pointer-events:none;';
+    probe.style.width = contentEl.getBoundingClientRect().width + 'px';
+
+    const labelEl = document.createElement('span');
+    labelEl.className = cls;
+    labelEl.textContent = label + ': ';
+    probe.appendChild(labelEl);
+    probe.appendChild(document.createTextNode('  ' + text));
+
+    const refsEl = this._buildReferencesList(references);
+    if (refsEl) probe.appendChild(refsEl);
+
+    contentEl.parentElement.appendChild(probe);
+    const fits = probe.scrollHeight <= maxHeight;
+    probe.remove();
+    return fits;
+  }
+
+  // Splits one claim/finding section's text into word-boundary chunks that
+  // each fit the bubble's max-height as their own page (binary search per
+  // chunk via _bubbleTextFits), instead of scrolling inside a fixed box.
+  // References are attached to the last chunk if they still fit alongside
+  // it, otherwise pushed onto their own trailing page -- never dropped.
+  _paginateBubbleText(label, text, cls, references) {
+    // Search against a slight safety margin below the real 220px cap, not
+    // the exact pixel boundary -- a candidate that measures right at the
+    // edge during the probe can reflow a few px taller by render time
+    // (sub-pixel rounding), which would silently clip under overflow:hidden.
+    // Better to leave a little unused space than risk that.
+    const MAX_HEIGHT = 220 - 20; // keep 220 in sync with .content-section's max-height
+    const words = text.split(' ').filter(Boolean);
+    const chunks = [];
+    let start = 0;
+
+    while (start < words.length) {
+      let lo = start + 1, hi = words.length; // always take at least 1 word so this terminates
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        const candidate = words.slice(start, mid).join(' ');
+        if (this._bubbleTextFits(label, cls, candidate, null, MAX_HEIGHT)) lo = mid;
+        else hi = mid - 1;
+      }
+      chunks.push(words.slice(start, lo).join(' '));
+      start = lo;
+    }
+    if (!chunks.length) chunks.push('');
+
+    const pages = chunks.map(chunk => ({ label, text: chunk, cls, references: undefined }));
+
+    if (references && references.length) {
+      const last = pages[pages.length - 1];
+      if (this._bubbleTextFits(label, cls, last.text, references, MAX_HEIGHT)) {
+        last.references = references;
+      } else {
+        pages.push({ label, text: '', cls, references });
+      }
+    }
+    return pages;
   }
 
   renderBubbleContent() {
@@ -827,8 +936,8 @@ class Mascot {
       return;
     }
 
-    if (this.state === 'verdict' && this.pages.length) {
-      const page = this.pages[this.currentPage];
+    if (this.state === 'verdict' && this.bubblePages.length) {
+      const page = this.bubblePages[this.currentPage];
 
       // Matches designs/buble.html's exact markup:
       // <span class="claim">CLAIM: </span> &nbsp; text
@@ -839,7 +948,10 @@ class Mascot {
       contentEl.appendChild(document.createTextNode('  '));
       contentEl.appendChild(document.createTextNode(page.text));
 
-      if (this.pages.length > 1) {
+      const refsEl = this._buildReferencesList(page.references);
+      if (refsEl) contentEl.appendChild(refsEl);
+
+      if (this.bubblePages.length > 1) {
         footerEl.style.display = 'flex';
         this.renderPagination();
       } else {
@@ -852,11 +964,10 @@ class Mascot {
     footerEl.style.display = 'none';
     contentEl.classList.add('alert-state');
 
-    const reasonEl = document.createElement('span');
-    reasonEl.className = 'claim';
-    reasonEl.textContent = this.alertReason;
-    contentEl.appendChild(reasonEl);
-
+    // this.alertReason isn't shown here -- it's identical to the bubble
+    // header title (getDetectionMeta().label), so repeating it in the body
+    // was pure redundancy. Only the specific signal message (with %) adds
+    // anything new.
     const msgEl = document.createElement('p');
     msgEl.textContent = this.alertMessage || '';
     contentEl.appendChild(msgEl);
@@ -878,7 +989,7 @@ class Mascot {
   renderPagination() {
     const dotsEl = this.bubbleShadow.getElementById('sg-bubble-pagination');
     dotsEl.innerHTML = '';
-    this.pages.forEach((_, i) => {
+    this.bubblePages.forEach((_, i) => {
       const dot = document.createElement('span');
       if (i === this.currentPage) dot.className = 'active';
       dot.dataset.index = String(i);
@@ -886,12 +997,12 @@ class Mascot {
     });
 
     this.bubbleShadow.getElementById('sg-bubble-prev').disabled = this.currentPage === 0;
-    this.bubbleShadow.getElementById('sg-bubble-next').disabled = this.currentPage === this.pages.length - 1;
+    this.bubbleShadow.getElementById('sg-bubble-next').disabled = this.currentPage === this.bubblePages.length - 1;
   }
 
   goToPage(idx) {
-    if (!this.pages.length) return;
-    this.currentPage = Math.max(0, Math.min(idx, this.pages.length - 1));
+    if (!this.bubblePages.length) return;
+    this.currentPage = Math.max(0, Math.min(idx, this.bubblePages.length - 1));
     this.renderBubbleContent();
   }
 
@@ -950,16 +1061,18 @@ class Mascot {
 
   _showEntry(entry) {
     this.currentEntry = entry;
+    this.currentElement = entry.element; // which flagged page element is currently displayed -- see reopenFlag()
     this.currentFlaggedText = entry.text;
     this.currentVerdict = '';
     this.pages = [];
+    this.bubblePages = [];
     this.currentPage = 0;
     this.state = 'alert';
 
     const isMulti = entry.signals.length >= 2;
     this.detectionType = isMulti ? 'multi' : entry.signals[0].type;
-    this.alertReason = isMulti ? '⚠️ Multiple Issues Detected' : this._reasonForType(this.detectionType);
-    this.alertMessage = entry.signals.map(s => s.message).join(' ');
+    this.alertReason = isMulti ? 'Multiple Issues Detected' : this._reasonForType(this.detectionType);
+    this.alertMessage = entry.signals.map(s => s.message).join('\n');
 
     const sprite = this._spriteForType(this.detectionType);
     this.setSprite(sprite);
@@ -985,9 +1098,9 @@ class Mascot {
   }
 
   _reasonForType(type) {
-    if (type === 'toxicity') return '😨 Violent Language';
-    if (type === 'misinformation') return '🤔 Possible Misinformation';
-    if (type === 'ai-media') return '🤖 AI-Generated Media';
+    if (type === 'toxicity') return 'Violent Language';
+    if (type === 'misinformation') return 'Possible Misinformation';
+    if (type === 'ai-media') return 'AI-Generated Media';
     return '';
   }
 
@@ -1086,7 +1199,14 @@ class Mascot {
     const data = this.verdictByElement.get(element);
     if (!data) return;
 
+    // Already open for this exact element -- clicking its border again
+    // shouldn't reset back to the alert stage (discarding any fetched
+    // verdict) or replay the entrance animation. Only actually reopening
+    // (currently dismissed, or a different flagged element) should.
+    if (this.currentElement === element && this.container.classList.contains('peeking')) return;
+
     this.currentEntry = null; // reopened from a highlight, not the live queue
+    this.currentElement = element;
     this.state = 'alert';
     this.detectionType = data.detectionType;
     this.alertReason = data.alertReason;
@@ -1094,6 +1214,7 @@ class Mascot {
     this.currentFlaggedText = data.text;
     this.currentVerdict = '';
     this.pages = [];
+    this.bubblePages = [];
     this.currentPage = 0;
 
     const sprite = this._spriteForType(data.detectionType);
@@ -1116,6 +1237,7 @@ class Mascot {
     this.container.classList.remove('peeking');
     this.state = 'calm';
     this.currentEntry = null;
+    this.currentElement = null;
     this.processQueue();
     if (window.sgScoreVisible) window.sgScoreVisible();
   }
@@ -1161,9 +1283,16 @@ class Mascot {
         this.currentPage = 0;
 
         if (this.pages.length) {
+          // The modal renders this.pages as-is (it scrolls fine on its own);
+          // the bubble's fixed-height box can't, so long sections get split
+          // into continuation pages here instead.
+          this.bubblePages = this.pages.flatMap(p =>
+            this._paginateBubbleText(p.label, p.text, p.cls, p.references)
+          );
           this.state = 'verdict';
           this.setSprite(response.is_good_news ? 'happy' : 'sad');
         } else {
+          this.bubblePages = [];
           this.state = 'alert';
           this.alertMessage = 'No details available. Try again.';
           this.setSprite(this._spriteForType(this.detectionType));
