@@ -15,11 +15,19 @@ class Mascot {
     this.pages = []; // [{ label: 'CLAIM', text, cls: 'claim' }, ...] -- verdict is deliberately never added here. Full/unsplit -- the modal renders this directly since it scrolls fine on its own.
     this.bubblePages = []; // same content as this.pages, but long sections split into continuation pages that each fit the bubble's fixed-height box (see _paginateBubbleText) -- the bubble renders this instead, no internal scrollbar.
     this.currentPage = 0;
+    // Popup-controlled settings -- these provisional defaults apply
+    // immediately (fail-open, never block a first paint on an async read)
+    // and get overwritten the moment the real chrome.storage.sync value
+    // resolves, see init()/_applySettings().
+    this.enabled = true;
+    this.highlightEnabled = true;
+    this.meerkatPosition = 'right';
     this.init();
   }
 
   init() {
     this.buildIcon();
+    this.buildHiGreeting();
     this.buildBubble();
     this.buildModal();
     this.buildHighlightStyles();
@@ -32,6 +40,47 @@ class Mascot {
       const flagged = e.target.closest && e.target.closest('.sg-flagged');
       if (flagged) this.reopenFlag(flagged);
     });
+
+    // Popup settings -- read once on load, then kept live so toggling in the
+    // popup takes effect immediately without needing a page reload.
+    const SETTINGS_DEFAULTS = { enabled: true, highlightEnabled: true, meerkatPosition: 'right' };
+    chrome.storage.sync.get(SETTINGS_DEFAULTS, (settings) => this._applySettings(settings));
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'sync') return;
+      if (!('enabled' in changes) && !('highlightEnabled' in changes) && !('meerkatPosition' in changes)) return;
+
+      // The hi greeting is specifically for the moment you actually flip the
+      // popup's toggle on (an observed off->on transition), not something
+      // that should replay on every ordinary page load where it's already
+      // enabled -- that'd get old fast.
+      if ('enabled' in changes && changes.enabled.newValue === true && changes.enabled.oldValue !== true) {
+        this._playHiGreeting();
+      }
+
+      this._applySettings({
+        enabled: 'enabled' in changes ? changes.enabled.newValue : this.enabled,
+        highlightEnabled: 'highlightEnabled' in changes ? changes.highlightEnabled.newValue : this.highlightEnabled,
+        meerkatPosition: 'meerkatPosition' in changes ? changes.meerkatPosition.newValue : this.meerkatPosition,
+      });
+    });
+  }
+
+  // Applies the popup's settings to the live page -- called once on load and
+  // again on every live change via chrome.storage.onChanged.
+  _applySettings({ enabled, highlightEnabled, meerkatPosition }) {
+    this.enabled = enabled;
+    this.highlightEnabled = highlightEnabled;
+    this.meerkatPosition = meerkatPosition;
+
+    document.documentElement.classList.toggle('sg-highlights-off', !highlightEnabled);
+    this.container.classList.toggle('pos-left', meerkatPosition === 'left');
+    this.hiContainer.classList.toggle('pos-left', meerkatPosition === 'left');
+
+    // Turning the extension off should get it out of the way immediately,
+    // not just stop future flags -- dismiss whatever's currently showing.
+    if (!enabled && this.container.classList.contains('peeking')) {
+      this._dismissCurrent();
+    }
   }
 
   // Marks a flagged DOM element on the host page itself (not scoped to a shadow
@@ -51,6 +100,14 @@ class Mascot {
       .sg-flagged--toxicity { outline-color: #E63946 !important; }
       .sg-flagged--ai-media { outline-color: #6C5CE7 !important; }
       .sg-flagged--misinformation { outline-color: #FF9F1C !important; }
+      /* Popup's "Highlight Borders" toggle -- hides the border only, leaves
+         the underlying verdict data (WeakMap/fingerprint) and reopen-on-click
+         behavior untouched so it's a purely visual, instantly-reversible
+         switch rather than something that needs to re-flag anything. */
+      html.sg-highlights-off .sg-flagged {
+        outline: none !important;
+        cursor: auto;
+      }
     `;
     document.head.appendChild(style);
   }
@@ -96,11 +153,24 @@ class Mascot {
         position: fixed;
         bottom: 0;
         right: 0;
+        --sg-dir: 1; /* 1 = anchored right (off-screen to the right when hidden), -1 = left. Popup's position toggle flips this via .pos-left below -- every keyframe here reads it instead of a hardcoded sign, so left/right share the same animations mirrored, not duplicated. */
         display: inline-block;
         transform-origin: bottom right;
-        transform: translateX(120%);
+        transform: translateX(calc(var(--sg-dir) * 120%));
         z-index: 999999;
         cursor: pointer;
+      }
+      #social-guard-mascot.pos-left {
+        right: auto;
+        left: 0;
+        --sg-dir: -1;
+        transform-origin: bottom left;
+      }
+      /* The animation direction already mirrors via --sg-dir, but the
+         artwork itself doesn't -- without this the character would face
+         away from the page instead of toward it once moved to the left. */
+      #social-guard-mascot.pos-left #social-guard-mascot-sprite {
+        transform: scaleX(-1);
       }
       #social-guard-mascot:hover {
         filter: brightness(1.05);
@@ -119,42 +189,42 @@ class Mascot {
          right:0 per meerkat.html's base rule -- its per-image dvh offsets
          there are only to stack the demo previews side by side. */
       @keyframes fast-peek {
-        0%   { transform: translateX(100%) rotate(0deg); }
+        0%   { transform: translateX(calc(var(--sg-dir) * 100%)) rotate(0deg); }
         50%  { transform: translateX(0%) rotate(0deg); }
-        60%  { transform: translateX(4%) rotate(6deg); }
-        70%  { transform: translateX(-3%) rotate(-5deg); }
-        80%  { transform: translateX(2%) rotate(3deg); }
-        90%  { transform: translateX(-1%) rotate(-2deg); }
+        60%  { transform: translateX(calc(var(--sg-dir) * 4%)) rotate(calc(var(--sg-dir) * 6deg)); }
+        70%  { transform: translateX(calc(var(--sg-dir) * -3%)) rotate(calc(var(--sg-dir) * -5deg)); }
+        80%  { transform: translateX(calc(var(--sg-dir) * 2%)) rotate(calc(var(--sg-dir) * 3deg)); }
+        90%  { transform: translateX(calc(var(--sg-dir) * -1%)) rotate(calc(var(--sg-dir) * -2deg)); }
         100% { transform: translateX(0%) rotate(0deg); }
       }
       @keyframes fast-hide {
         0%   { transform: translateX(0%) rotate(0deg); }
-        10%  { transform: translateX(-1%) rotate(2deg); }
-        20%  { transform: translateX(2%) rotate(-3deg); }
-        30%  { transform: translateX(-3%) rotate(5deg); }
-        40%  { transform: translateX(4%) rotate(-6deg); }
+        10%  { transform: translateX(calc(var(--sg-dir) * -1%)) rotate(calc(var(--sg-dir) * 2deg)); }
+        20%  { transform: translateX(calc(var(--sg-dir) * 2%)) rotate(calc(var(--sg-dir) * -3deg)); }
+        30%  { transform: translateX(calc(var(--sg-dir) * -3%)) rotate(calc(var(--sg-dir) * 5deg)); }
+        40%  { transform: translateX(calc(var(--sg-dir) * 4%)) rotate(calc(var(--sg-dir) * -6deg)); }
         50%  { transform: translateX(0%) rotate(0deg); }
-        100% { transform: translateX(100%) rotate(0deg); }
+        100% { transform: translateX(calc(var(--sg-dir) * 100%)) rotate(0deg); }
       }
       @keyframes slide-peek {
-        0%   { transform: translateX(100%) rotate(0deg); }
+        0%   { transform: translateX(calc(var(--sg-dir) * 100%)) rotate(0deg); }
         100% { transform: translateX(0%) rotate(0deg); }
       }
       @keyframes slide-hide {
         0%   { transform: translateX(0%) rotate(0deg); }
-        100% { transform: translateX(100%) rotate(0deg); }
+        100% { transform: translateX(calc(var(--sg-dir) * 100%)) rotate(0deg); }
       }
       @keyframes slowfreeze-peek {
-        0%   { transform: translateX(100%) rotate(0deg); }
-        45%  { transform: translateX(50%) rotate(-18deg); }
-        55%  { transform: translateX(50%) rotate(-18deg); }
+        0%   { transform: translateX(calc(var(--sg-dir) * 100%)) rotate(0deg); }
+        45%  { transform: translateX(calc(var(--sg-dir) * 50%)) rotate(calc(var(--sg-dir) * -18deg)); }
+        55%  { transform: translateX(calc(var(--sg-dir) * 50%)) rotate(calc(var(--sg-dir) * -18deg)); }
         100% { transform: translateX(0%) rotate(0deg); }
       }
       @keyframes slowfreeze-hide {
         0%   { transform: translateX(0%) rotate(0deg); }
-        45%  { transform: translateX(50%) rotate(-18deg); }
-        55%  { transform: translateX(50%) rotate(-18deg); }
-        100% { transform: translateX(100%) rotate(0deg); }
+        45%  { transform: translateX(calc(var(--sg-dir) * 50%)) rotate(calc(var(--sg-dir) * -18deg)); }
+        55%  { transform: translateX(calc(var(--sg-dir) * 50%)) rotate(calc(var(--sg-dir) * -18deg)); }
+        100% { transform: translateX(calc(var(--sg-dir) * 100%)) rotate(0deg); }
       }
       .anim-fast-peek       { animation: fast-peek 0.5s ease-out forwards; }
       .anim-fast-hide       { animation: fast-hide 0.5s ease-in forwards; }
@@ -176,6 +246,91 @@ class Mascot {
 
   setSprite(type) {
     this.spriteImg.src = chrome.runtime.getURL(`assets/meerkat/${type}.png`);
+  }
+
+  // ==========================================================================
+  // HI GREETING -- a one-shot "hello" shown whenever the extension becomes
+  // active (see _playHiGreeting), entirely separate from the alert
+  // character/queue. Positioning and the bounce-peek/bounce-hide animation
+  // are copied from designs/meerkat.html's #img1 -- a jauntier tilted,
+  // vertically-nudged pose, deliberately different from the alert
+  // character's flush bottom-right anchor. Same --sg-dir mirroring trick as
+  // buildIcon() so it also flips correctly for the left position.
+  // ==========================================================================
+
+  buildHiGreeting() {
+    const style = document.createElement('style');
+    style.textContent = `
+      #social-guard-mascot-hi {
+        position: fixed;
+        bottom: 0;
+        right: 0;
+        --sg-dir: 1;
+        display: inline-block;
+        pointer-events: none; /* a greeting, not interactive */
+        transform-origin: bottom right;
+        rotate: -15deg;
+        transform: translateX(calc(var(--sg-dir) * 120%)) translateY(15%);
+        z-index: 999999;
+      }
+      #social-guard-mascot-hi.pos-left {
+        right: auto;
+        left: 0;
+        --sg-dir: -1;
+        transform-origin: bottom left;
+        rotate: 15deg;
+      }
+      #social-guard-mascot-hi-sprite {
+        display: block;
+        height: 120px;
+        width: auto;
+      }
+      #social-guard-mascot-hi.pos-left #social-guard-mascot-hi-sprite {
+        transform: scaleX(-1);
+      }
+      @keyframes hi-bounce-peek {
+        0%   { transform: translateX(calc(var(--sg-dir) * 120%)) rotate(0deg) translateY(15%); }
+        60%  { transform: translateX(calc(var(--sg-dir) * 35%)) rotate(calc(var(--sg-dir) * -10deg)) translateY(15%); }
+        100% { transform: translateX(calc(var(--sg-dir) * 40%)) rotate(calc(var(--sg-dir) * -8deg)) translateY(15%); }
+      }
+      @keyframes hi-bounce-hide {
+        0%   { transform: translateX(calc(var(--sg-dir) * 40%)) rotate(calc(var(--sg-dir) * -8deg)) translateY(15%); }
+        40%  { transform: translateX(calc(var(--sg-dir) * 35%)) rotate(calc(var(--sg-dir) * -13deg)) translateY(15%); }
+        100% { transform: translateX(calc(var(--sg-dir) * 120%)) rotate(0deg) translateY(15%); }
+      }
+      .anim-hi-bounce-peek { animation: hi-bounce-peek 0.8s cubic-bezier(.36,1.5,.64,1) forwards; }
+      .anim-hi-bounce-hide { animation: hi-bounce-hide 0.6s ease-in forwards; }
+    `;
+    document.head.appendChild(style);
+
+    this.hiContainer = document.createElement('div');
+    this.hiContainer.id = 'social-guard-mascot-hi';
+    document.body.appendChild(this.hiContainer);
+
+    this.hiSpriteImg = document.createElement('img');
+    this.hiSpriteImg.id = 'social-guard-mascot-hi-sprite';
+    this.hiSpriteImg.src = chrome.runtime.getURL('assets/meerkat/hi.png');
+    this.hiContainer.appendChild(this.hiSpriteImg);
+  }
+
+  // One-shot: peeks in, holds briefly (matches meerkat.html's own
+  // visibleHold), then retreats. Never loops -- meerkat.html's repeating
+  // cycle is a demo-page-only visualization aid, not the real behavior.
+  _playHiGreeting() {
+    this.hiContainer.classList.remove('anim-hi-bounce-hide');
+    void this.hiContainer.offsetWidth; // force reflow so this restarts even if already mid-animation
+    this.hiContainer.classList.add('anim-hi-bounce-peek');
+
+    const onPeekEnd = (e) => {
+      if (e.target !== this.hiContainer) return;
+      this.hiContainer.removeEventListener('animationend', onPeekEnd);
+      setTimeout(() => {
+        this.hiContainer.classList.remove('anim-hi-bounce-peek');
+        void this.hiContainer.offsetWidth;
+        this.hiContainer.classList.add('anim-hi-bounce-hide');
+      }, 1200);
+    };
+    this.hiContainer.addEventListener('animationend', onPeekEnd);
   }
 
   // ==========================================================================
@@ -443,9 +598,18 @@ class Mascot {
         width: 320px;
         max-width: 90vw;
         opacity: 0;
-        transform: translateX(40px);
+        /* --sg-dir inherits from the #social-guard-mascot parent (see
+           buildIcon) -- same mirroring trick, no separate .pos-left rule
+           needed here beyond the left/right anchor swap below. */
+        transform: translateX(calc(var(--sg-dir) * 40px));
         transition: opacity 0.2s ease-in, transform 0.2s ease-in;
         pointer-events: none;
+      }
+      /* Right-anchored icon -> bubble extends to its left (default above).
+         Left-anchored icon -> bubble needs to extend to its right instead. */
+      #social-guard-mascot.pos-left #social-guard-mascot-bubble-host {
+        left: auto;
+        right: -336px;
       }
       /* .bubble-visible is added by JS only once the character's own peek-in
          animation finishes (see _playPeekIn) -- meerkat animates in first,
@@ -459,7 +623,7 @@ class Mascot {
         animation: bubble-fade-left 0.35s ease-out forwards;
       }
       @keyframes bubble-fade-left {
-        0%   { opacity: 0; transform: translateX(40px); }
+        0%   { opacity: 0; transform: translateX(calc(var(--sg-dir) * 40px)); }
         100% { opacity: 1; transform: translateX(0); }
       }
     `;
@@ -602,12 +766,12 @@ class Mascot {
         }
 
         .modal .content-section {
-            background-color: rgba(249, 249, 249, 0.7);
+            background-color: rgba(249, 249, 249, 0.6);
             padding: 15px;
             border: 1px solid #F1F1F1;
             border-radius: 15px;
             font-weight: 500;
-            backdrop-filter: blur(5px);
+            backdrop-filter: blur(3px);
         }
 
         .modal .content-section span {
@@ -1019,6 +1183,7 @@ class Mascot {
   // that file for the text+image correlation/aggregation logic). Never shows
   // anything directly; just queues, since something else may already be showing.
   enqueue({ element, text, signals }) {
+    if (!this.enabled) return;
     if (!signals || !signals.length) return;
     if (this.flaggedElements.has(element)) return; // never flag the same element twice
     this.flaggedElements.add(element);
@@ -1048,6 +1213,7 @@ class Mascot {
   // screen. Does nothing if the mascot is busy or nothing queued is visible --
   // it'll be called again on the next dismiss/timeout/visibility change/enqueue.
   processQueue() {
+    if (!this.enabled) return;
     if (this.container.classList.contains('peeking')) return;
     if (!this.queue.length) return;
 

@@ -649,17 +649,42 @@ setTimeout(() => {
     });
   }
 
-  observeTextNodes();
-  observeImages();
-
   const mutationObserver = new MutationObserver((mutations) => {
     mutations.forEach(m => m.addedNodes.forEach(checkForRemount));
     observeTextNodes();
     observeImages();
   });
 
-  mutationObserver.observe(document.body, {
-    childList: true,
-    subtree: true
+  // Popup's "Extension Active" toggle -- gates whether anything gets
+  // observed/scored at all, not just whether the mascot shows what's found
+  // (that's separately gated in mascot.js's enqueue()/processQueue(), belt
+  // and suspenders). Kept live via chrome.storage.onChanged so toggling in
+  // the popup takes effect immediately, no page reload needed.
+  function startScanning() {
+    observeTextNodes();
+    observeImages();
+    mutationObserver.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function stopScanning() {
+    observer.disconnect();
+    imageObserver.disconnect();
+    mutationObserver.disconnect();
+    // Clear "already registered for observation" bookkeeping (not
+    // processedElements, which means "already scored/decided" and should
+    // stay permanent) so a later restart re-discovers anything not yet
+    // judged instead of silently skipping it forever.
+    observedElements.clear();
+    observedImages.clear();
+  }
+
+  chrome.storage.sync.get({ enabled: true }, ({ enabled }) => {
+    if (enabled) startScanning();
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'sync' || !('enabled' in changes)) return;
+    if (changes.enabled.newValue) startScanning();
+    else stopScanning();
   });
 }, 500);
