@@ -166,28 +166,25 @@ class Mascot {
             backdrop-filter: blur(8px);
         }
 
-        .content-section {
-
+        .bubble .content-section {
             padding: 15px;
-            opacity: 0.7;
             font-weight: 500;
-
         }
 
-        .content-section span {
+        .bubble .content-section span {
             font-weight: bold;
             font-size: 16px;
         }
 
-        .content-section span.claim {
+        .bubble .content-section span.claim {
             color: #173B6C;
         }
 
-        .content-section span.finding {
+        .bubble .content-section span.finding {
             color: #FF9F1C;
         }
 
-        .content-section p {
+        .bubble .content-section p {
             font-size: 15px;
             margin: 5px 0 0 0;
         }
@@ -255,12 +252,7 @@ class Mascot {
               (e.g. "Toxicity + Misinformation") won't wrap inside a flex
               header and instead overflows past the bubble's edge -- a
               classic flexbox default (min-width:auto on flex items).
-           3. .content-section's opacity:0.7 in the original applies to the
-              whole box, which fades the text along with it (there's no
-              background here to fade instead), making it look washed out
-              rather than the intended soft/glassy card look -- restore full
-              text opacity.
-           4. font-family: the design sets this on <body>, which cascades to
+           3. font-family: the design sets this on <body>, which cascades to
               everything on the page. A shadow root has no <body> to inherit
               that from, so without repeating it here every non-Itim element
               (the paragraph text) was silently falling back to the host
@@ -277,13 +269,12 @@ class Mascot {
             font-family: 'Anek Tamil', sans-serif;
         }
         .bubble-header span,
-        .content-section,
-        .content-section p {
+        .bubble .content-section,
+        .bubble .content-section p {
             min-width: 0;
             overflow-wrap: break-word;
         }
-        .content-section {
-            opacity: 1;
+        .bubble .content-section {
             /* color here (not just on .content-section p) because the bubble's
                verdict pages render as bare text nodes, matching designs/buble.html's
                "<span>CLAIM: </span> text" markup which never wraps the body text in
@@ -296,8 +287,8 @@ class Mascot {
         .bubble-header {
             cursor: pointer;
         }
-        .content-section.alert-state span,
-        .content-section.alert-state p {
+        .bubble .content-section.alert-state span,
+        .bubble .content-section.alert-state p {
             font-family: 'Itim', cursive;
         }
         .btn {
@@ -502,30 +493,29 @@ class Mascot {
             gap: 30px;
         }
 
-        .content-section {
-            background-color: #F9F9F9;
+        .modal .content-section {
+            background-color: rgba(249, 249, 249, 0.7);
             padding: 15px;
-            opacity: 0.4;
             border: 1px solid #F1F1F1;
             border-radius: 15px;
             font-weight: 500;
-            backdrop-filter: blur(8px);
+            backdrop-filter: blur(5px);
         }
 
-        .content-section span {
+        .modal .content-section span {
             font-weight: bold;
             font-size: 16px;
         }
 
-        .content-section span.claim {
+        .modal .content-section span.claim {
             color: #173B6C;
         }
 
-        .content-section span.finding {
+        .modal .content-section span.finding {
             color: #FF9F1C;
         }
 
-        .content-section p {
+        .modal .content-section p {
             font-size: 15px;
             margin: 5px 0 0 0;
         }
@@ -575,9 +565,9 @@ class Mascot {
               this because it's short, hard-wrapped copy).
            3. .content-section's opacity:0.7 in the original fades the text
               along with the #F9F9F9 background, making it look washed out.
-              Move the transparency onto the background color itself (rgba)
-              so the card still reads as soft/glassy but the text is fully
-              legible.
+              The transparency now lives directly on the background color
+              itself (rgba, set on .modal .content-section above) so the
+              card still reads as soft/glassy but the text is fully legible.
            4. font-family: the design sets this on <body>, which cascades to
               everything on the page. A shadow root has no <body> to inherit
               that from, so without repeating it here every non-Itim element
@@ -591,15 +581,13 @@ class Mascot {
             font-family: 'Anek Tamil', sans-serif;
         }
         .modal-header span,
-        .content-section,
-        .content-section p {
+        .modal .content-section,
+        .modal .content-section p {
             min-width: 0;
             overflow-wrap: break-word;
         }
-        .content-section {
-            opacity: 1;
+        .modal .content-section {
             color: #4E4E4E;
-            background-color: rgba(249, 249, 249, 0.7);
         }
         .btn {
             display: inline-flex;

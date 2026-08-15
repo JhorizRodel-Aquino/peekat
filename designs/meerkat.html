@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Peek Stack</title>
+<style>
+    body { margin: 0; background: #222; overflow: hidden; }
+
+    img {
+        position: fixed;
+        right: -7px;
+        max-height: 25%;
+        transform-origin: bottom right;
+    }
+
+    #img1 { bottom: 0; }
+    #img2 { bottom: 25vh; }
+    #img3 { bottom: 50vh; }
+    #img4 { bottom: 75vh; }
+
+    /* ---------- 1. BOUNCE ---------- */
+    @keyframes bounce-peek {
+        0%   { transform: translateX(100%) rotate(0deg); }
+        60%  { transform: translateX(-8%) rotate(-15deg); }
+        80%  { transform: translateX(3%) rotate(-4deg); }
+        100% { transform: translateX(0%) rotate(0deg); }
+    }
+    @keyframes bounce-hide {
+        0%   { transform: translateX(0%) rotate(0deg); }
+        20%  { transform: translateX(-8%) rotate(-15deg); }
+        100% { transform: translateX(100%) rotate(0deg); }
+    }
+
+    /* ---------- 2. SUDDEN / FAST ---------- */
+    @keyframes fast-peek {
+        0%   { transform: translateX(100%) rotate(0deg); }
+        50%  { transform: translateX(0%) rotate(0deg); }      /* snaps in fast */
+        60%  { transform: translateX(4%) rotate(6deg); }       /* jiggle */
+        70%  { transform: translateX(-3%) rotate(-5deg); }
+        80%  { transform: translateX(2%) rotate(3deg); }
+        90%  { transform: translateX(-1%) rotate(-2deg); }
+        100% { transform: translateX(0%) rotate(0deg); }       /* settles */
+    }
+    @keyframes fast-hide {
+        0%   { transform: translateX(0%) rotate(0deg); }
+        10%  { transform: translateX(-1%) rotate(2deg); }      /* jiggle before leaving */
+        20%  { transform: translateX(2%) rotate(-3deg); }
+        30%  { transform: translateX(-3%) rotate(5deg); }
+        40%  { transform: translateX(4%) rotate(-6deg); }
+        50%  { transform: translateX(0%) rotate(0deg); }
+        100% { transform: translateX(100%) rotate(0deg); }     /* snaps out fast */
+    }
+
+    /* ---------- 3. SLIDE ---------- */
+    @keyframes slide-peek {
+        0%   { transform: translateX(100%) rotate(0deg); }
+        100% { transform: translateX(0%) rotate(0deg); }
+    }
+    @keyframes slide-hide {
+        0%   { transform: translateX(0%) rotate(0deg); }
+        100% { transform: translateX(100%) rotate(0deg); }
+    }
+
+    /* ---------- 4. SLOW & FREEZE ---------- */
+    @keyframes slowfreeze-peek {
+        0%   { transform: translateX(100%) rotate(0deg); }
+        45%  { transform: translateX(50%) rotate(-18deg); }
+        55%  { transform: translateX(50%) rotate(-18deg); }
+        100% { transform: translateX(0%) rotate(0deg); }
+    }
+    @keyframes slowfreeze-hide {
+        0%   { transform: translateX(0%) rotate(0deg); }
+        45%  { transform: translateX(50%) rotate(-18deg); }
+        55%  { transform: translateX(50%) rotate(-18deg); }
+        100% { transform: translateX(100%) rotate(0deg); }
+    }
+
+    .anim-bounce-peek     { animation: bounce-peek 0.8s cubic-bezier(.36,1.5,.64,1) forwards; }
+    .anim-bounce-hide     { animation: bounce-hide 0.6s ease-in forwards; }
+    .anim-fast-peek { animation: fast-peek 0.5s ease-out forwards; }
+    .anim-fast-hide { animation: fast-hide 0.5s ease-in forwards; }
+    .anim-slide-peek      { animation: slide-peek 1s ease-in-out forwards; }
+    .anim-slide-hide      { animation: slide-hide 1s ease-in-out forwards; }
+    .anim-slowfreeze-peek { animation: slowfreeze-peek 2.2s ease-in-out forwards; }
+    .anim-slowfreeze-hide { animation: slowfreeze-hide 2s ease-in-out forwards; }
+</style>
+</head>
+<body>
+
+<img id="img1" src="../assets/meerkat/hi.png" />
+<img id="img2" src="../assets/meerkat/shocked.png" />
+<img id="img3" src="../assets/meerkat/suspicious.png" />
+<img id="img4" src="../assets/meerkat/scared.png" />
+
+
+<script>
+    function runPeekCycle(el, peekClass, hideClass, visibleHold = 1200, hiddenHold = 800) {
+        function peek() {
+            el.classList.remove(hideClass);
+            el.classList.add(peekClass);
+            el.addEventListener('animationend', function onPeekEnd() {
+                el.removeEventListener('animationend', onPeekEnd);
+                setTimeout(hide, visibleHold);
+            });
+        }
+        function hide() {
+            el.classList.remove(peekClass);
+            el.classList.add(hideClass);
+            el.addEventListener('animationend', function onHideEnd() {
+                el.removeEventListener('animationend', onHideEnd);
+                setTimeout(peek, hiddenHold);
+            });
+        }
+        peek();
+    }
+
+    runPeekCycle(document.getElementById('img1'), 'anim-bounce-peek', 'anim-bounce-hide');
+    runPeekCycle(document.getElementById('img2'), 'anim-fast-peek', 'anim-fast-hide', 900, 600);
+    runPeekCycle(document.getElementById('img3'), 'anim-slide-peek', 'anim-slide-hide');
+    runPeekCycle(document.getElementById('img4'), 'anim-slowfreeze-peek', 'anim-slowfreeze-hide', 1500, 500);
+</script>
+</body>
+</html>
