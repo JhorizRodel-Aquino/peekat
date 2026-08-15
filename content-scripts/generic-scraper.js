@@ -314,7 +314,7 @@ setTimeout(() => {
     const confidence = scoreImageResponse.confidence || 0;
     return {
       type: 'ai-media',
-      message: `AI-generated media detected (${Math.round(confidence * 100)}% confidence)`,
+      message: `Possible AI-generated media detected`,
       score: confidence,
       threshold: THRESHOLDS['ai-media'],
       // Carried through to mascot.js's reverse-image-search button -- kept

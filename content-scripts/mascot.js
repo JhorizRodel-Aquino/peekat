@@ -1084,7 +1084,7 @@ class Mascot {
             justify-content: center;
             line-height: normal;
             width: fit-content;
-            margin: 8px auto 0;
+            margin: 20px auto 0;
         }
         .btn:disabled {
             background-color: #ccc;
@@ -1306,12 +1306,12 @@ class Mascot {
         }
 
         .modal .content-section {
-            background-color: rgba(249, 249, 249, 0.6);
+            background-color: rgba(249, 249, 249, 0.7);
             padding: 15px;
             border: 1px solid #F1F1F1;
             border-radius: 15px;
             font-weight: 500;
-            backdrop-filter: blur(3px);
+            backdrop-filter: blur(4px);
         }
 
         .modal .content-section span {
