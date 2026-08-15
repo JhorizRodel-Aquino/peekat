@@ -23,6 +23,28 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true; // keep port open for async response
   }
 
+  if (request.action === 'scoreImage') {
+    // Layer 1: call /score-image endpoint for AI-generated media detection
+    fetch(`${SERVER_URL}/score-image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageUrl: request.imageUrl })
+    })
+      .then(r => r.json())
+      .then(data => {
+        sendResponse({
+          isAiGenerated: !!data.isAiGenerated,
+          confidence: data.confidence
+        });
+      })
+      .catch(err => {
+        console.error('[Background] /score-image call failed:', err);
+        sendResponse({ isAiGenerated: false });
+      });
+
+    return true; // keep port open for async response
+  }
+
   if (request.action === 'fetchVerdict') {
     // Layer 2: call /verdict endpoint for Ollama reasoning
     fetch(`${SERVER_URL}/verdict`, {

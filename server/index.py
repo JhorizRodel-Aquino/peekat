@@ -2,6 +2,8 @@ from flask import Flask, request, jsonify
 import detoxify.detoxify as _detoxify_internal
 from detoxify import Detoxify
 from transformers import pipeline
+from PIL import Image
+from io import BytesIO
 import os
 from dotenv import load_dotenv
 
@@ -40,6 +42,13 @@ print("[Social Guard Server] Loading fake-news-bert model...")
 fake_news_classifier = pipeline(
     "text-classification",
     model="dhruvpal/fake-news-bert",
+    device=-1  # CPU (use 0 for GPU if available)
+)
+
+print("[Social Guard Server] Loading sdxl-detector model...")
+image_classifier = pipeline(
+    "image-classification",
+    model="Organika/sdxl-detector",
     device=-1  # CPU (use 0 for GPU if available)
 )
 
@@ -145,6 +154,38 @@ def score():
     except Exception as e:
         print(f"[Error] /score failed: {e}")
         return jsonify({'detectionType': None, 'message': f'Error: {str(e)}'})
+
+@app.route('/score-image', methods=['POST', 'OPTIONS'])
+def score_image():
+    if request.method == 'OPTIONS':
+        return '', 204
+
+    data = request.get_json()
+    image_url = data.get('imageUrl', '')
+
+    if not image_url:
+        return jsonify({'error': 'No imageUrl provided'})
+
+    try:
+        import requests
+
+        resp = requests.get(image_url, timeout=8, headers={'User-Agent': 'Mozilla/5.0'})
+        resp.raise_for_status()
+
+        img = Image.open(BytesIO(resp.content)).convert('RGB')
+        results = image_classifier(img)
+
+        artificial_result = next((r for r in results if r['label'] == 'artificial'), None)
+        ai_probability = float(artificial_result['score']) if artificial_result else 0.0
+
+        return jsonify({
+            'isAiGenerated': bool(ai_probability > 0.7),
+            'confidence': round(ai_probability, 3)
+        })
+
+    except Exception as e:
+        print(f"[Error] /score-image failed: {e}")
+        return jsonify({'error': str(e)})
 
 @app.route('/verdict', methods=['POST', 'OPTIONS'])
 def verdict():

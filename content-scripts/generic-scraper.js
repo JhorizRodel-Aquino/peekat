@@ -4,6 +4,8 @@ setTimeout(() => {
 
   const processedElements = new WeakSet();
   const observedElements = new Set();
+  const observedImages = new Set();
+  const scoredImageUrls = new Set();
 
   const observer = new IntersectionObserver((entries) => {
     entries.forEach(entry => {
@@ -34,6 +36,47 @@ setTimeout(() => {
     });
   }, { rootMargin: '300px' });
 
+  const imageObserver = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting && !processedElements.has(entry.target)) {
+        processedElements.add(entry.target);
+
+        const img = entry.target;
+        const src = img.currentSrc || img.src;
+        if (!src || scoredImageUrls.has(src)) return;
+        scoredImageUrls.add(src);
+
+        chrome.runtime.sendMessage({
+          action: 'scoreImage',
+          imageUrl: src
+        }, (response) => {
+          if (response && response.isAiGenerated) {
+            const pct = Math.round((response.confidence || 0) * 100);
+            window.mascot.flag(
+              src,
+              'ai-media',
+              `AI-generated media detected (${pct}% confidence)`,
+              img
+            );
+          }
+        });
+      }
+    });
+  }, { rootMargin: '300px' });
+
+  // Observe images -- skips icons/avatars (too small) and data: URIs
+  // (not a fetchable URL for the server to re-download and classify).
+  const observeImages = () => {
+    document.querySelectorAll('img').forEach(img => {
+      if (observedImages.has(img)) return;
+      if (img.src.startsWith('data:')) return;
+      if (img.naturalWidth < 150 || img.naturalHeight < 150) return;
+
+      observedImages.add(img);
+      imageObserver.observe(img);
+    });
+  };
+
   // Observe text nodes
   const observeTextNodes = () => {
     const selectors = [
@@ -55,9 +98,11 @@ setTimeout(() => {
   };
 
   observeTextNodes();
+  observeImages();
 
   const mutationObserver = new MutationObserver(() => {
     observeTextNodes();
+    observeImages();
   });
 
   mutationObserver.observe(document.body, {

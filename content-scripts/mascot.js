@@ -649,6 +649,7 @@ class Mascot {
       toxicity: { label: 'Toxic Language Flagged' },
       misinformation: { label: 'Possible Misinformation' },
       both: { label: 'Toxicity + Misinformation' },
+      'ai-media': { label: 'AI-Generated Media' },
     };
     return map[this.detectionType] || { label: 'Content Flagged' };
   }
@@ -737,6 +738,9 @@ class Mascot {
     msgEl.textContent = this.alertMessage || '';
     contentEl.appendChild(msgEl);
 
+    // No text-based Ollama fact-check applies to a binary AI-image verdict.
+    if (this.detectionType === 'ai-media') return;
+
     const learnBtn = document.createElement('button');
     learnBtn.className = 'btn';
     learnBtn.type = 'button';
@@ -801,6 +805,9 @@ class Mascot {
     } else if (detectionType === 'both') {
       this.setSprite('scared');
       this.alertReason = '⚠️ Toxicity + Misinformation';
+    } else if (detectionType === 'ai-media') {
+      this.setSprite('shocked');
+      this.alertReason = '🤖 AI-Generated Media';
     }
 
     this.alertMessage = message;
