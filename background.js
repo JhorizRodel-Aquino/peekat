@@ -1,5 +1,23 @@
 const SERVER_URL = 'http://localhost:3000';
 
+// Manual text-selection analysis -- the always-available trigger (alongside
+// the popup's opt-in auto-detect-on-highlight). Relays to the content
+// script rather than passing info.selectionText across: the content script
+// reads window.getSelection() itself, which preserves the live DOM
+// selection instead of Chrome's flattened plain-text copy.
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({
+    id: 'peekat-analyze-selection',
+    title: 'Analyze with Peekat',
+    contexts: ['selection'],
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== 'peekat-analyze-selection' || !tab || !tab.id) return;
+  chrome.tabs.sendMessage(tab.id, { action: 'analyzeSelection' });
+});
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'scoreText') {
     // Layer 1: call /score endpoint for ML-based detection. Raw scores (not

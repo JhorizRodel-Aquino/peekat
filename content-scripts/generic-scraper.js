@@ -655,18 +655,28 @@ setTimeout(() => {
     observeImages();
   });
 
-  // Popup's "Extension Active" toggle -- gates whether anything gets
-  // observed/scored at all, not just whether the mascot shows what's found
-  // (that's separately gated in mascot.js's enqueue()/processQueue(), belt
-  // and suspenders). Kept live via chrome.storage.onChanged so toggling in
-  // the popup takes effect immediately, no page reload needed.
+  // Two popup toggles gate this, combined: "Extension Active" is the master
+  // switch (also gates the mascot and selection-analysis features below),
+  // "Auto Detect" is specifically the passive scroll-based scanner -- lets
+  // someone keep Peekat available for manual selection analysis (right-click
+  // / auto-analyze-on-highlight) without it constantly scanning everything
+  // as they scroll. Both kept live via chrome.storage.onChanged so toggling
+  // in the popup takes effect immediately, no page reload needed.
+  let extensionEnabled = true;
+  let autoDetectEnabled = true;
+  let scanningActive = false;
+
   function startScanning() {
+    if (scanningActive) return;
+    scanningActive = true;
     observeTextNodes();
     observeImages();
     mutationObserver.observe(document.body, { childList: true, subtree: true });
   }
 
   function stopScanning() {
+    if (!scanningActive) return;
+    scanningActive = false;
     observer.disconnect();
     imageObserver.disconnect();
     mutationObserver.disconnect();
@@ -678,13 +688,78 @@ setTimeout(() => {
     observedImages.clear();
   }
 
-  chrome.storage.sync.get({ enabled: true }, ({ enabled }) => {
-    if (enabled) startScanning();
+  function syncScanningState() {
+    if (extensionEnabled && autoDetectEnabled) startScanning();
+    else stopScanning();
+  }
+
+  chrome.storage.sync.get({ enabled: true, autoDetectEnabled: true }, (s) => {
+    extensionEnabled = s.enabled;
+    autoDetectEnabled = s.autoDetectEnabled;
+    syncScanningState();
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'sync' || !('enabled' in changes)) return;
-    if (changes.enabled.newValue) startScanning();
-    else stopScanning();
+    if (area !== 'sync') return;
+    if (!('enabled' in changes) && !('autoDetectEnabled' in changes)) return;
+    if ('enabled' in changes) extensionEnabled = changes.enabled.newValue;
+    if ('autoDetectEnabled' in changes) autoDetectEnabled = changes.autoDetectEnabled.newValue;
+    syncScanningState();
+  });
+
+  // Manual text-selection analysis -- deliberately NOT using contentText()'s
+  // element-walking/chrome-exclusion logic here: that exists to guess post/
+  // comment boundaries and exclude furniture the user never asked for, but
+  // a manual selection needs none of that -- the user already delimited
+  // exactly what to include by dragging it. The plain flattened selection
+  // string is exactly right.
+  function getSelectionText() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return '';
+    return sel.toString().trim();
+  }
+
+  const MIN_SELECTION_LENGTH = 25; // same floor as SCORING_SELECTORS' own gate
+
+  // Right-click "Analyze with Peekat" -- always available, relayed here by
+  // background.js's context menu handler.
+  chrome.runtime.onMessage.addListener((request) => {
+    if (request.action !== 'analyzeSelection') return;
+    if (!window.mascot.enabled) return;
+    const text = getSelectionText();
+    if (text.length < MIN_SELECTION_LENGTH) return;
+    window.mascot.analyzeNow(text.substring(0, 500));
+  });
+
+  // Popup's "Auto-Analyze Selection" toggle -- off by default (right-click
+  // is the primary, deliberate flow); when on, debounces selectionchange
+  // the same "wait for it to settle" idea as the dwell timer above, just
+  // tuned shorter since this is an active user gesture, not passive
+  // scrolling -- fires only once the selection has been stable for a beat,
+  // never mid-drag. lastAutoAnalyzedText guards against re-firing on a
+  // selection that hasn't actually changed.
+  let autoAnalyzeSelection = false;
+  let lastAutoAnalyzedText = '';
+  let selectionDebounceTimer = null;
+  const SELECTION_DEBOUNCE_MS = 700;
+
+  document.addEventListener('selectionchange', () => {
+    if (!autoAnalyzeSelection || !window.mascot.enabled) return;
+    clearTimeout(selectionDebounceTimer);
+    selectionDebounceTimer = setTimeout(() => {
+      const text = getSelectionText();
+      if (text.length < MIN_SELECTION_LENGTH) return;
+      if (text === lastAutoAnalyzedText) return;
+      lastAutoAnalyzedText = text;
+      window.mascot.analyzeNow(text.substring(0, 500));
+    }, SELECTION_DEBOUNCE_MS);
+  });
+
+  chrome.storage.sync.get({ autoAnalyzeSelection: false }, (s) => {
+    autoAnalyzeSelection = s.autoAnalyzeSelection;
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'sync' || !('autoAnalyzeSelection' in changes)) return;
+    autoAnalyzeSelection = changes.autoAnalyzeSelection.newValue;
   });
 }, 500);

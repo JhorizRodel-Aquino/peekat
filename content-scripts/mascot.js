@@ -15,6 +15,7 @@ class Mascot {
     this.pages = []; // [{ label: 'CLAIM', text, cls: 'claim' }, ...] -- verdict is deliberately never added here. Full/unsplit -- the modal renders this directly since it scrolls fine on its own.
     this.bubblePages = []; // same content as this.pages, but long sections split into continuation pages that each fit the bubble's fixed-height box (see _paginateBubbleText) -- the bubble renders this instead, no internal scrollbar.
     this.currentPage = 0;
+    this.isSelectionAnalysis = false; // true only for analyzeNow() -- a deliberate user-selected-text query, distinct from an auto-flagged post; drives the bubble/modal title via getDetectionMeta()
     // Popup-controlled settings -- these provisional defaults apply
     // immediately (fail-open, never block a first paint on an async read)
     // and get overwritten the moment the real chrome.storage.sync value
@@ -934,6 +935,7 @@ class Mascot {
   }
 
   getDetectionMeta() {
+    if (this.isSelectionAnalysis) return { label: 'Peekat Analysis' };
     const map = {
       toxicity: { label: 'Toxic Language Flagged' },
       misinformation: { label: 'Possible Misinformation' },
@@ -1230,6 +1232,7 @@ class Mascot {
     this.currentElement = entry.element; // which flagged page element is currently displayed -- see reopenFlag()
     this.currentFlaggedText = entry.text;
     this.currentVerdict = '';
+    this.isSelectionAnalysis = false;
     this.pages = [];
     this.bubblePages = [];
     this.currentPage = 0;
@@ -1373,6 +1376,7 @@ class Mascot {
 
     this.currentEntry = null; // reopened from a highlight, not the live queue
     this.currentElement = element;
+    this.isSelectionAnalysis = false;
     this.state = 'alert';
     this.detectionType = data.detectionType;
     this.alertReason = data.alertReason;
@@ -1415,6 +1419,37 @@ class Mascot {
       this.container.classList.add('peeking');
       this._playPeekIn(this._spriteForType(this.detectionType));
     }
+  }
+
+  // Deliberate user-selected-text analysis (right-click "Analyze with
+  // Peekat", or the popup's opt-in auto-detect-on-highlight) -- called by
+  // generic-scraper.js with the raw selected text. Skips the alert-only/
+  // threshold stage entirely and goes straight to fetching a verdict, since
+  // asking to analyze specific text is a request for information about it,
+  // not a request to only be told if it's bad. Interrupts whatever's
+  // currently showing rather than queuing behind it -- this is an explicit
+  // ask, not a passive detection competing with others. No page element to
+  // highlight/border (a selection can span partial text across several
+  // elements with no single natural container), so this only ever shows in
+  // the bubble/modal.
+  analyzeNow(text) {
+    this.currentEntry = null;
+    this.currentElement = null;
+    this.currentFlaggedText = text;
+    this.currentVerdict = '';
+    this.pages = [];
+    this.bubblePages = [];
+    this.currentPage = 0;
+    this.detectionType = null;
+    this.isSelectionAnalysis = true;
+    this.alertReason = '';
+    this.alertMessage = '';
+
+    this.bubbleShadow.getElementById('sg-bubble-title').textContent = this.getDetectionMeta().label;
+    this.container.classList.add('peeking');
+    this._playPeekIn('suspicious'); // neutral entrance (slide family); sequences the bubble reveal after, same as any other alert
+
+    this.learnMore(); // reuses the entire checking -> fetch /verdict -> paginate -> render pipeline as-is
   }
 
   learnMore() {
