@@ -53,6 +53,13 @@ image_classifier = pipeline(
     device=-1  # CPU (use 0 for GPU if available)
 )
 
+print("[Social Guard Server] Loading Tagalog profanity model...")
+tagalog_profanity_classifier = pipeline(
+    "text-classification",
+    model="mginoben/roberta-tagalog-profanity-classifier",
+    device=-1  # CPU (use 0 for GPU if available)
+)
+
 # CORS
 @app.after_request
 def add_cors_headers(response):
@@ -119,6 +126,15 @@ def score():
         # Detoxify scores
         detox_result = detoxify.predict(text)
         toxicity_score = float(detox_result.get('toxicity', 0))
+
+        # Detoxify's multilingual model doesn't cover Tagalog -- run a
+        # dedicated Tagalog profanity classifier too and OR the two signals
+        # together (same "OR, not average" pattern used for multi-image
+        # AI-detection aggregation client-side): either model firing means
+        # the text is toxic, so the combined score is whichever is higher.
+        tagalog_result = tagalog_profanity_classifier(text)[0]
+        tagalog_abusive_prob = float(tagalog_result['score']) if tagalog_result['label'] == 'Abusive' else 1 - float(tagalog_result['score'])
+        toxicity_score = max(toxicity_score, tagalog_abusive_prob)
 
         # Only run fake-news-bert on longer text
         word_count = len(text.split())
