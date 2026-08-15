@@ -50,7 +50,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   if (request.action === 'fetchVerdict') {
     // Layer 2: call /verdict endpoint for Ollama reasoning (returns structured
-    // claim/finding/verdict/is_good_news directly -- no frontend parsing needed)
+    // claim/finding/verdict/is_good_news directly -- no frontend parsing needed).
+    // references (server-verified, not just model-asserted) is an array of
+    // {title, url} for the actual sources the finding is grounded in -- can
+    // be empty.
     fetch(`${SERVER_URL}/verdict`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -62,7 +65,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           claim: data.claim,
           finding: data.finding,
           verdict: data.verdict,
-          is_good_news: data.is_good_news
+          is_good_news: data.is_good_news,
+          references: data.references
         });
       })
       .catch(err => {

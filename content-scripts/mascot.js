@@ -5,6 +5,7 @@ class Mascot {
     this.queue = []; // [{ element, text, signals, severity, isVisible }, ...] -- never evicted, see processQueue()
     this.flaggedElements = new Set(); // elements ever enqueued, so nothing is flagged twice
     this.verdictByElement = new WeakMap(); // element -> stored verdict data, for reopenFlag()
+    this.verdictByFingerprint = new Map(); // content fingerprint -> stored verdict data, survives DOM node replacement (virtualized feeds unmount/remount the same logical post under a brand new element)
     this.currentEntry = null; // the queue entry currently being shown, if any
     this.currentFlaggedText = '';
     this.currentVerdict = '';
@@ -705,11 +706,14 @@ class Mascot {
 
     // Verdict is intentionally excluded here -- only claim/finding are ever shown,
     // the user decides for themselves.
-    this.pages.forEach(page => body.appendChild(this.buildModalSection(page.label, page.text, page.cls)));
+    this.pages.forEach(page => body.appendChild(this.buildModalSection(page.label, page.text, page.cls, page.references)));
   }
 
-  // Matches designs/modal.html's exact markup: <span>LABEL</span><p>text</p>
-  buildModalSection(label, text, cls) {
+  // Matches designs/modal.html's exact markup: <span>LABEL</span><p>text</p>,
+  // plus an optional list of source links (server-verified, not just
+  // model-asserted -- see server/index.py's /verdict) so the finding isn't
+  // just an unbacked AI claim.
+  buildModalSection(label, text, cls, references) {
     const section = document.createElement('section');
     section.className = 'content-section';
 
@@ -722,6 +726,23 @@ class Mascot {
 
     section.appendChild(labelEl);
     section.appendChild(textEl);
+
+    if (references && references.length) {
+      const refsEl = document.createElement('p');
+      refsEl.style.cssText = 'margin:10px 0 0 0; font-size:12.5px; display:flex; flex-direction:column; gap:4px;';
+      references.forEach(ref => {
+        const link = document.createElement('a');
+        link.href = ref.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = `🔗 ${ref.title || ref.url}`;
+        link.style.cssText = 'color:#173B6C; text-decoration:underline;';
+        link.addEventListener('click', (e) => e.stopPropagation());
+        refsEl.appendChild(link);
+      });
+      section.appendChild(refsEl);
+    }
+
     return section;
   }
 
@@ -901,12 +922,41 @@ class Mascot {
     return '';
   }
 
+  // Cheap, good-enough identity for "is this the same logical post/comment
+  // I've already flagged" across a DOM node swap -- virtualized feeds
+  // (windowed lists, Reddit's shreddit list, etc.) unmount off-screen items
+  // and remount a BRAND NEW element for the same content when scrolled back
+  // into view, so element-identity lookups (verdictByElement) silently lose
+  // the highlight. Raw textContent, not the more careful contentText()
+  // generic-scraper.js uses for scoring, is enough here -- a false negative
+  // (fingerprint doesn't match, border doesn't reapply) just reproduces
+  // today's bug, never worse; a false positive would need two genuinely
+  // different posts sharing 200+ identical characters, vanishingly rare.
+  fingerprintFor(element) {
+    return (element.textContent || '').trim().slice(0, 200);
+  }
+
   // Marks the flagged element on the host page and remembers its verdict so
   // it can be reopened later even after the mascot has moved on to something
   // else in the queue.
   highlightElement(element, verdictData) {
     element.classList.add('sg-flagged', `sg-flagged--${verdictData.detectionType}`);
     this.verdictByElement.set(element, verdictData);
+    const fp = this.fingerprintFor(element);
+    if (fp) this.verdictByFingerprint.set(fp, verdictData);
+  }
+
+  // Called by generic-scraper.js whenever a fresh candidate container shows
+  // up in the DOM -- if its content fingerprint matches something already
+  // flagged, this is a remount of already-judged content, not something new,
+  // so just reapply the border (the caller also skips re-scoring it) instead
+  // of treating it as unseen.
+  reapplyHighlightIfKnown(element) {
+    if (element.classList.contains('sg-flagged')) return true; // already current
+    const data = this.verdictByFingerprint.get(this.fingerprintFor(element));
+    if (!data) return false;
+    this.highlightElement(element, data);
+    return true;
   }
 
   reopenFlag(element) {
@@ -959,6 +1009,7 @@ class Mascot {
     this.setSprite('thinking');
     this.renderBubbleContent();
 
+    console.log('[Peekat] VERDICT TEXT:', this.currentFlaggedText);
     chrome.runtime.sendMessage({
       action: 'fetchVerdict',
       text: this.currentFlaggedText
@@ -971,7 +1022,14 @@ class Mascot {
 
         this.pages = [];
         if (response.claim) this.pages.push({ label: 'CLAIM', text: response.claim, cls: 'claim' });
-        if (response.finding) this.pages.push({ label: 'FINDING', text: response.finding, cls: 'finding' });
+        if (response.finding) {
+          this.pages.push({
+            label: 'FINDING',
+            text: response.finding,
+            cls: 'finding',
+            references: Array.isArray(response.references) ? response.references : [],
+          });
+        }
         this.currentPage = 0;
 
         if (this.pages.length) {

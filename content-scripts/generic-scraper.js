@@ -11,6 +11,16 @@ setTimeout(() => {
   // client needs them to compute severity, not just the pass/fail boolean.
   const THRESHOLDS = { toxicity: 0.6, misinformation: 0.5, 'ai-media': 0.7 };
 
+  // How long something has to stay on screen, continuously, before it's
+  // eligible for scoring -- a fast scroll (feed flicking past) shouldn't
+  // trigger a peek at all, only actually pausing on content should. Each
+  // element gets its own pending timer the moment it becomes visible; if it
+  // scrolls back off before the timer fires, the timer is cancelled and it's
+  // never added as a candidate, same as if it had never been seen.
+  const DWELL_MS = 2000;
+  const textDwellTimers = new Map(); // element -> pending setTimeout id
+  const imageDwellTimers = new Map();
+
   // Flat and deliberately redundant -- every matching element is scored
   // independently (a post's container AND its inner paragraphs all get their
   // own /score call), same granularity as before the "one alert per post"
@@ -168,32 +178,50 @@ setTimeout(() => {
     return !isSubComponentTag(node.tagName.toLowerCase(), rootTag);
   }
 
-  // Like .textContent, but also descends into any open shadow roots
-  // encountered (plain .textContent only sees light-DOM descendants, not
-  // text authored directly inside a shadow root's own template), AND
-  // deliberately excludes any genuinely different nested item (see
+  // Collects direct text from every element within el, instead of trying to
+  // blocklist non-content elements one type at a time (that approach kept
+  // missing categories of chrome -- vote/comment-count buttons, then
+  // <script> bundle-loader contents, then still more) or allowlisting only
+  // <p>/<h1>-<h6> (real markup rarely sticks to semantic tags -- Twitter-
+  // style divs/spans, Reddit's <div class="md"> -- so that came back empty
+  // for most sites and fell through to the narrower postText fallback).
+  // Walking every element and taking each one's own direct text (not
+  // innerText/textContent, which would re-collect the same text once per
+  // ancestor) naturally covers any tag as long as it actually carries text.
+  // Also descends into open shadow roots (plain .textContent/.querySelectorAll
+  // don't), and excludes any genuinely different nested item (see
   // isGenuineNestedItem) -- e.g. a comment's own text shouldn't include a
   // reply's, even though the reply is a literal DOM descendant purely for
-  // thread-rendering purposes. Without this exclusion, resolving a wide-
-  // enough target to catch a post's sibling title (see findContentAncestor)
-  // would also re-leak an entire nested reply thread back into the context.
-  function shadowAwareText(el) {
+  // thread-rendering purposes. script/style/noscript/template are excluded
+  // outright -- their "text" is code/markup, never something a reader sees.
+  const NON_TEXT_TAGS = new Set(['script', 'style', 'noscript', 'template']);
+
+  function contentText(el) {
     const rootTag = el.nodeType === Node.ELEMENT_NODE ? el.tagName.toLowerCase() : '';
-    let text = '';
+    const parts = [];
     const walk = (node, isRoot) => {
-      if (node.nodeType === Node.TEXT_NODE) { text += node.textContent; return; }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
       if (!isRoot && isGenuineNestedItem(node, rootTag)) return;
-      if (node.shadowRoot) Array.from(node.shadowRoot.childNodes).forEach(n => walk(n, false));
-      Array.from(node.childNodes).forEach(n => walk(n, false));
+      if (NON_TEXT_TAGS.has(node.tagName.toLowerCase())) return;
+      // Direct text nodes only -- descendants are walked separately below,
+      // so this collects each bit of text exactly once instead of every
+      // ancestor re-grabbing the same text via innerText/textContent.
+      let direct = '';
+      for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) direct += child.textContent;
+      }
+      direct = direct.trim();
+      if (direct) parts.push(direct);
+      if (node.shadowRoot) Array.from(node.shadowRoot.children).forEach(n => walk(n, false));
+      Array.from(node.children).forEach(n => walk(n, false));
     };
     walk(el, true);
-    return text;
+    return parts.join(' ');
   }
 
   // Like el.querySelectorAll(selector), but shadow-root-aware and excludes
   // genuinely different nested item subtrees, same reasoning as
-  // shadowAwareText -- an image inside a nested reply shouldn't be treated
+  // contentText -- an image inside a nested reply shouldn't be treated
   // as part of the parent comment's own content.
   function shadowAwareQueryAll(el, selector) {
     const rootTag = el.nodeType === Node.ELEMENT_NODE ? el.tagName.toLowerCase() : '';
@@ -352,6 +380,7 @@ setTimeout(() => {
     }
 
     const postText = text.substring(0, 500);
+    console.log('[Peekat] SCORED TEXT:', postText);
 
     chrome.runtime.sendMessage({
       action: 'scoreText',
@@ -393,7 +422,11 @@ setTimeout(() => {
       // el.textContent alone (used for /score above, deliberately kept
       // narrow for detection sensitivity) would starve Ollama of context
       // and produce a thin, one-sentence claim/finding.
-      const contextText = (shadowAwareText(target) || postText).trim().substring(0, 500);
+      // Falls back to contentText(el) -- still paragraph-filtered, just
+      // scoped to the originally-triggering element -- before ever touching
+      // raw postText, so an empty extraction from target can't silently
+      // regress into the same chrome-leak this whole thing was fixing.
+      const contextText = (contentText(target) || contentText(el) || postText).trim().substring(0, 500);
 
       // Images anywhere in the whole block, not just this specific element
       // -- a caption paragraph triggering should still pick up a photo
@@ -518,8 +551,20 @@ setTimeout(() => {
       window.mascot.setElementVisibility(entry.target, entry.isIntersecting);
 
       if (processedElements.has(entry.target)) return;
-      if (entry.isIntersecting) visibleTextCandidates.add(entry.target);
-      else visibleTextCandidates.delete(entry.target);
+
+      if (entry.isIntersecting) {
+        if (textDwellTimers.has(entry.target)) return; // already counting down
+        const el = entry.target;
+        textDwellTimers.set(el, setTimeout(() => {
+          textDwellTimers.delete(el);
+          visibleTextCandidates.add(el);
+          scoreVisibleNow();
+        }, DWELL_MS));
+      } else {
+        const timerId = textDwellTimers.get(entry.target);
+        if (timerId) { clearTimeout(timerId); textDwellTimers.delete(entry.target); }
+        visibleTextCandidates.delete(entry.target);
+      }
     });
     scoreVisibleNow();
   }, { rootMargin: '0px' });
@@ -529,8 +574,20 @@ setTimeout(() => {
       window.mascot.setElementVisibility(entry.target, entry.isIntersecting);
 
       if (processedElements.has(entry.target)) return;
-      if (entry.isIntersecting) visibleImageCandidates.add(entry.target);
-      else visibleImageCandidates.delete(entry.target);
+
+      if (entry.isIntersecting) {
+        if (imageDwellTimers.has(entry.target)) return;
+        const img = entry.target;
+        imageDwellTimers.set(img, setTimeout(() => {
+          imageDwellTimers.delete(img);
+          visibleImageCandidates.add(img);
+          scoreVisibleNow();
+        }, DWELL_MS));
+      } else {
+        const timerId = imageDwellTimers.get(entry.target);
+        if (timerId) { clearTimeout(timerId); imageDwellTimers.delete(entry.target); }
+        visibleImageCandidates.delete(entry.target);
+      }
     });
     scoreVisibleNow();
   }, { rootMargin: '0px' });
@@ -571,10 +628,32 @@ setTimeout(() => {
     });
   };
 
+  // Virtualized feeds (windowed lists, Reddit's shreddit list, etc.) unmount
+  // off-screen posts/comments entirely and mount a BRAND NEW element for the
+  // same logical content when scrolled back into view -- checked before
+  // anything else touches a freshly-added node so an already-flagged post's
+  // border reapplies immediately instead of the border just staying gone,
+  // and so it isn't treated as fresh content and re-scored/re-flagged a
+  // second time. Only checked at aggregation-target granularity (the same
+  // level highlightElement actually borders), not every inner paragraph.
+  function checkForRemount(node) {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if (!window.mascot.reapplyHighlightIfKnown) return;
+    const candidates = new Set();
+    if (isDistinctItemTag(node) || node.matches(AGGREGATION_SELECTORS)) candidates.add(node);
+    node.querySelectorAll('*').forEach(el => {
+      if (isDistinctItemTag(el) || el.matches(AGGREGATION_SELECTORS)) candidates.add(el);
+    });
+    candidates.forEach(el => {
+      if (window.mascot.reapplyHighlightIfKnown(el)) alertedOrPendingTargets.add(el);
+    });
+  }
+
   observeTextNodes();
   observeImages();
 
-  const mutationObserver = new MutationObserver(() => {
+  const mutationObserver = new MutationObserver((mutations) => {
+    mutations.forEach(m => m.addedNodes.forEach(checkForRemount));
     observeTextNodes();
     observeImages();
   });

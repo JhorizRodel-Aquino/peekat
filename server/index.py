@@ -188,6 +188,28 @@ def score_image():
         print(f"[Error] /score-image failed: {e}")
         return jsonify({'error': str(e)})
 
+def _ollama_web_search(query, headers):
+    # Ollama Cloud's own web search endpoint -- same API key as the chat
+    # call above, no separate service/key needed. Degrades to "no sources"
+    # rather than failing the whole /verdict request: a search hiccup
+    # shouldn't take down fact-checking, it should just fall back to the
+    # unverifiable path below.
+    import requests
+    try:
+        resp = requests.post(
+            'https://ollama.com/api/web_search',
+            json={'query': query, 'max_results': 5},
+            headers=headers,
+            timeout=10
+        )
+        if resp.status_code != 200:
+            return []
+        return resp.json().get('results', [])
+    except Exception as e:
+        print(f"[Warning] web_search failed: {e}")
+        return []
+
+
 @app.route('/verdict', methods=['POST', 'OPTIONS'])
 def verdict():
     if request.method == 'OPTIONS':
@@ -202,9 +224,36 @@ def verdict():
     try:
         import requests
 
-        # Call Ollama cloud
         ollama_url = os.getenv('OLLAMA_CLOUD_URL', 'https://ollama.com/api/chat')
         ollama_key = os.getenv('OLLAMA_API_KEY', '')
+
+        headers = {'Content-Type': 'application/json'}
+        if ollama_key:
+            headers['Authorization'] = f'Bearer {ollama_key}'
+
+        # Ground the finding in real, retrieved sources instead of letting the
+        # model just assert something from memory -- an LLM asked to "cite a
+        # source" without anything to cite from will happily invent a
+        # plausible-looking but fake one. Searching first and constraining the
+        # model to reference only urls that were actually found (verified
+        # server-side below, not just trusted from the prompt) is what
+        # actually prevents that. A finding can legitimately be backed by more
+        # than one source, so this is a list, not a single pick.
+        search_results = _ollama_web_search(text[:200], headers)
+
+        if search_results:
+            sources_block = "\n".join(
+                f"[{i + 1}] {r.get('title', '')} - {r.get('url', '')}\n{(r.get('content') or '')[:300]}"
+                for i, r in enumerate(search_results)
+            )
+            sources_instruction = f"""
+
+Sources found:
+{sources_block}
+
+Base your finding on these sources. Set "references" to an array of the exact urls above that support your finding (can be more than one, or just one) -- an empty array if none of them are actually relevant to this claim."""
+        else:
+            sources_instruction = "\n\nNo sources were found for this claim. Set verdict to \"unverifiable\" and references to an empty array unless the claim is trivially self-evident."
 
         # JSON-mode: the model returns structured fields directly, so the frontend
         # no longer has to regex-parse a 3-sentence paragraph. verdict/is_good_news
@@ -215,14 +264,12 @@ def verdict():
 2. Finding: What did you find about this claim?
 3. Verdict: Is it true, false, or unverifiable?
 4. Is it a good news?
+5. References: an array of source urls that ground your finding, or an empty array.
+{sources_instruction}
 
 Text: "{text[:300]}"
 
-Response: {{"claim": "...", "finding": "...", "verdict": "...", "is_good_news": true}}"""
-
-        headers = {'Content-Type': 'application/json'}
-        if ollama_key:
-            headers['Authorization'] = f'Bearer {ollama_key}'
+Response: {{"claim": "...", "finding": "...", "verdict": "...", "is_good_news": true, "references": ["https://..."]}}"""
 
         response = requests.post(
             ollama_url,
@@ -245,11 +292,27 @@ Response: {{"claim": "...", "finding": "...", "verdict": "...", "is_good_news": 
         except (json.JSONDecodeError, TypeError):
             return jsonify({'error': 'Model returned invalid JSON'})
 
+        # Don't just trust the model followed the "only cite real sources"
+        # instruction -- verify every claimed reference url actually matches
+        # one of the sources it was given, so a hallucinated url can't slip
+        # through. Anything not found in search_results is silently dropped
+        # rather than passed through.
+        search_by_url = {r.get('url'): r for r in search_results if r.get('url')}
+        raw_refs = parsed.get('references')
+        if not isinstance(raw_refs, list):
+            raw_refs = []
+        references = [
+            {'title': search_by_url[url].get('title', ''), 'url': url}
+            for url in raw_refs
+            if isinstance(url, str) and url in search_by_url
+        ]
+
         return jsonify({
             'claim': parsed.get('claim', ''),
             'finding': parsed.get('finding', ''),
             'verdict': parsed.get('verdict', ''),
-            'is_good_news': parsed.get('is_good_news')
+            'is_good_news': parsed.get('is_good_news'),
+            'references': references
         })
 
     except Exception as e:
