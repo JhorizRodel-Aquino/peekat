@@ -10,6 +10,7 @@ class Mascot {
     this.currentElement = null; // which flagged page element is currently displayed, from either the queue or a reopened highlight -- see reopenFlag()
     this.currentFlaggedText = '';
     this.currentVerdict = '';
+    this.currentImageUrl = null; // the flagged image's src, when the current alert has an ai-media signal (solo or part of a multi) -- drives the reverse-image-search button
     this.alertReason = '';
     this.alertMessage = '';
     this.pages = []; // [{ label: 'CLAIM', text, cls: 'claim' }, ...] -- verdict is deliberately never added here. Full/unsplit -- the modal renders this directly since it scrolls fine on its own.
@@ -1138,8 +1139,12 @@ class Mascot {
     msgEl.textContent = this.alertMessage || '';
     contentEl.appendChild(msgEl);
 
-    // No text-based Ollama fact-check applies to a binary AI-image verdict.
-    if (this.detectionType === 'ai-media') return;
+    // No text-based Ollama fact-check applies to a binary AI-image verdict --
+    // reverse image search lets the user verify it themselves instead.
+    if (this.detectionType === 'ai-media') {
+      this._appendReverseImageSearchButton(contentEl);
+      return;
+    }
 
     const learnBtn = document.createElement('button');
     learnBtn.className = 'btn';
@@ -1150,6 +1155,28 @@ class Mascot {
       this.learnMore();
     });
     contentEl.appendChild(learnBtn);
+
+    // A 'multi' alert can combine text with an ai-media image -- Learn more
+    // fact-checks the text, this verifies the image, side by side.
+    this._appendReverseImageSearchButton(contentEl);
+  }
+
+  // Opens Google's reverse image search for the flagged image in a new tab
+  // so the user can verify the AI-generated claim themselves -- no-op if
+  // this alert has no associated image (e.g. text-only detections, or a
+  // selection analysis).
+  _appendReverseImageSearchButton(contentEl) {
+    if (!this.currentImageUrl) return;
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.type = 'button';
+    btn.textContent = 'Reverse Image Search';
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const searchUrl = `https://www.google.com/searchbyimage?image_url=${encodeURIComponent(this.currentImageUrl)}`;
+      window.open(searchUrl, '_blank', 'noopener,noreferrer');
+    });
+    contentEl.appendChild(btn);
   }
 
   renderPagination() {
@@ -1242,6 +1269,8 @@ class Mascot {
     this.detectionType = isMulti ? 'multi' : entry.signals[0].type;
     this.alertReason = isMulti ? 'Multiple Issues Detected' : this._reasonForType(this.detectionType);
     this.alertMessage = entry.signals.map(s => s.message).join('\n');
+    const imageSignal = entry.signals.find(s => s.type === 'ai-media');
+    this.currentImageUrl = imageSignal ? imageSignal.imageUrl : null;
 
     const sprite = this._spriteForType(this.detectionType);
     this.setSprite(sprite);
@@ -1257,6 +1286,7 @@ class Mascot {
       alertReason: this.alertReason,
       alertMessage: this.alertMessage,
       text: entry.text,
+      imageUrl: this.currentImageUrl,
     });
   }
 
@@ -1382,6 +1412,7 @@ class Mascot {
     this.alertReason = data.alertReason;
     this.alertMessage = data.alertMessage;
     this.currentFlaggedText = data.text;
+    this.currentImageUrl = data.imageUrl || null;
     this.currentVerdict = '';
     this.pages = [];
     this.bubblePages = [];
@@ -1437,6 +1468,7 @@ class Mascot {
     this.currentElement = null;
     this.currentFlaggedText = text;
     this.currentVerdict = '';
+    this.currentImageUrl = null;
     this.pages = [];
     this.bubblePages = [];
     this.currentPage = 0;

@@ -309,7 +309,7 @@ setTimeout(() => {
     return signals;
   }
 
-  function imageSignal(scoreImageResponse) {
+  function imageSignal(scoreImageResponse, imageUrl) {
     if (!scoreImageResponse || !scoreImageResponse.isAiGenerated) return null;
     const confidence = scoreImageResponse.confidence || 0;
     return {
@@ -317,6 +317,11 @@ setTimeout(() => {
       message: `AI-generated media detected (${Math.round(confidence * 100)}% confidence)`,
       score: confidence,
       threshold: THRESHOLDS['ai-media'],
+      // Carried through to mascot.js's reverse-image-search button -- kept
+      // on the signal itself (not just entry.text) so it survives the
+      // combined-with-text/multi case too, where entry.text is the post's
+      // TEXT context, not the image URL.
+      imageUrl,
     };
   }
 
@@ -495,7 +500,7 @@ setTimeout(() => {
       action: 'scoreImage',
       imageUrl: src
     }, (response) => {
-      const signal = imageSignal(response);
+      const signal = imageSignal(response, src);
       // Same target (and same parent-fallback) a triggering text element in
       // this block would resolve to -- so an image scored on its own turn
       // still lines up with (or opens) the same one alert.
