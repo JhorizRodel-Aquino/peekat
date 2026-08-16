@@ -86,6 +86,10 @@ class Mascot {
     if (!enabled && this.container.classList.contains('peeking')) {
       this._dismissCurrent();
     }
+    if (!enabled && this._nubOpen) {
+      this._closeNub();
+    }
+    this._updateNubVisibility();
   }
 
   // Marks a flagged DOM element on the host page itself (not scoped to a shadow
@@ -650,9 +654,10 @@ class Mascot {
   // The nub must never be visible/clickable at the same time as an active
   // (or entering) alert -- both wanting the same screen space is exactly
   // the overlap bug this fixes. Single source of truth for "should the nub
-  // be hidden right now", called from every place either condition changes.
+  // be hidden right now", called from every place either condition changes
+  // (including the popup's Extension Active toggle going off).
   _updateNubVisibility() {
-    const shouldHide = this._nubOpen || this.container.classList.contains('peeking');
+    const shouldHide = !this.enabled || this._nubOpen || this.container.classList.contains('peeking');
     this.nub.classList.toggle('sg-nub-hidden', shouldHide);
   }
 
@@ -798,11 +803,109 @@ class Mascot {
           text-align: center;
           padding: 30px 10px;
         }
+        /* Result page mode -- clicking a card loads its URL right here
+           instead of leaving the drawer, so the host tab never navigates. */
+        .drawer-body.iframe-mode {
+          padding: 0;
+          display: flex;
+          flex-direction: column;
+        }
+        .iframe-backbar {
+          flex-shrink: 0;
+          padding: 10px 14px;
+          border-bottom: 1px solid #F1F1F1;
+        }
+        .iframe-backbar button {
+          background: none;
+          border: none;
+          color: #173B6C;
+          font-family: 'Anek Tamil', sans-serif;
+          font-weight: 700;
+          font-size: 13px;
+          cursor: pointer;
+          padding: 0;
+        }
+        .drawer-body.iframe-mode iframe {
+          flex: 1;
+          width: 100%;
+          border: none;
+          display: block;
+        }
+        .iframe-fallback {
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          text-align: center;
+          padding: 24px;
+          gap: 14px;
+        }
+        .iframe-fallback img {
+          width: 72px;
+          height: auto;
+        }
+        .iframe-fallback p {
+          color: #4E4E4E;
+          font-size: 13px;
+          line-height: 1.5;
+          margin: 0;
+          max-width: 240px;
+        }
+        .iframe-fallback button {
+          background: #FF9F1C;
+          border: none;
+          border-radius: 999px;
+          color: #173B6C;
+          font-family: 'Anek Tamil', sans-serif;
+          font-weight: 700;
+          font-size: 13px;
+          padding: 9px 20px;
+          cursor: pointer;
+        }
+        .drawer-searchbar {
+          flex-shrink: 0;
+          display: flex;
+          gap: 8px;
+          padding: 12px 18px;
+          border-bottom: 1px solid #F1F1F1;
+        }
+        .drawer-searchbar input {
+          flex: 1;
+          min-width: 0;
+          background: #fff;
+          border: 1px solid #dfe6ee;
+          border-radius: 999px;
+          padding: 7px 14px;
+          font-family: 'Anek Tamil', sans-serif;
+          font-size: 13px;
+          color: #4E4E4E;
+          outline: none;
+        }
+        .drawer-searchbar input:focus {
+          border-color: #173B6C;
+        }
+        .drawer-searchbar button {
+          flex-shrink: 0;
+          background: #173B6C;
+          border: none;
+          border-radius: 999px;
+          color: #fff;
+          font-family: 'Anek Tamil', sans-serif;
+          font-weight: 700;
+          font-size: 13px;
+          padding: 7px 16px;
+          cursor: pointer;
+        }
       </style>
       <div class="drawer" id="sg-drawer">
         <div class="drawer-header">
           <span>Web Search</span>
           <button id="sg-drawer-close" type="button" aria-label="Close">&times;</button>
+        </div>
+        <div class="drawer-searchbar">
+          <input type="text" id="sg-drawer-search-input" placeholder="Search the web...">
+          <button id="sg-drawer-search-btn" type="button">Search</button>
         </div>
         <div class="drawer-body" id="sg-drawer-body"></div>
         <img class="drawer-footer-bg" id="sg-drawer-footer-bg" alt="">
@@ -812,10 +915,26 @@ class Mascot {
     this.drawerShadow = shadow;
     shadow.getElementById('sg-drawer-footer-bg').src = chrome.runtime.getURL('assets/footer-design.png');
     shadow.getElementById('sg-drawer-close').addEventListener('click', () => this.closeSearchDrawer());
+
+    // Persistent -- lives outside drawer-body so it survives every
+    // performWebSearch/showSearchDrawer/showResultIframe re-render, letting
+    // the user re-search without closing the drawer or going back to the nub.
+    const searchInput = shadow.getElementById('sg-drawer-search-input');
+    const doSearch = () => {
+      const query = searchInput.value.trim();
+      if (!query) return;
+      this.performWebSearch(query);
+    };
+    shadow.getElementById('sg-drawer-search-btn').addEventListener('click', doSearch);
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') doSearch();
+    });
   }
 
   performWebSearch(query) {
+    this.drawerShadow.getElementById('sg-drawer-search-input').value = query;
     const body = this.drawerShadow.getElementById('sg-drawer-body');
+    body.classList.remove('iframe-mode');
     body.innerHTML = '';
     const loading = document.createElement('div');
     loading.className = 'result-empty';
@@ -829,7 +948,9 @@ class Mascot {
   }
 
   showSearchDrawer(results) {
+    this._lastSearchResults = results; // so "Back to results" can restore this exact list
     const body = this.drawerShadow.getElementById('sg-drawer-body');
+    body.classList.remove('iframe-mode');
     body.innerHTML = '';
 
     if (!results.length) {
@@ -845,8 +966,6 @@ class Mascot {
         const link = document.createElement('a');
         link.className = 'result-title';
         link.href = r.url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
         link.textContent = r.title || r.url;
 
         const snippet = document.createElement('p');
@@ -854,12 +973,11 @@ class Mascot {
 
         card.appendChild(link);
         card.appendChild(snippet);
-        // Clicking anywhere on the card opens it -- the link itself already
-        // does that for its own click, this just extends the hit target to
-        // the whole card instead of just the title text.
+        // Clicking anywhere on the card (including the title link) loads the
+        // result right here in the drawer -- never leaves the host page/tab.
         card.addEventListener('click', (e) => {
-          if (e.target === link) return;
-          window.open(r.url, '_blank', 'noopener,noreferrer');
+          e.preventDefault();
+          this.showResultIframe(r.url);
         });
 
         body.appendChild(card);
@@ -867,6 +985,72 @@ class Mascot {
     }
 
     this.drawerShadow.getElementById('sg-drawer').classList.add('open');
+  }
+
+  // Loads a clicked result's URL directly in the drawer instead of opening a
+  // tab, so the user never leaves the page they were on. A background
+  // preflight (checkFrameable) checks X-Frame-Options/CSP before committing
+  // to the iframe -- sites that block framing get the "can't preview" panel
+  // instead of a blank/refused frame. Sandboxed with no allow-top-navigation*
+  // so even a page that tries to frame-bust can't drag the host tab along.
+  // A "Back to results" bar (shown in both states) returns to the cached
+  // result list without re-running the search.
+  showResultIframe(url) {
+    const body = this.drawerShadow.getElementById('sg-drawer-body');
+    body.classList.add('iframe-mode');
+    body.innerHTML = '';
+
+    const backBar = document.createElement('div');
+    backBar.className = 'iframe-backbar';
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.textContent = '← Back to results';
+    backBtn.addEventListener('click', () => this.showSearchDrawer(this._lastSearchResults || []));
+    backBar.appendChild(backBtn);
+    body.appendChild(backBar);
+
+    const loading = document.createElement('div');
+    loading.className = 'result-empty';
+    loading.textContent = 'Loading...';
+    body.appendChild(loading);
+
+    chrome.runtime.sendMessage({ action: 'checkFrameable', url }, (response) => {
+      // The user may have clicked "Back" or another card while this was in
+      // flight -- bail if the drawer has since moved on from this request.
+      if (!this.drawerShadow.getElementById('sg-drawer-body').contains(loading)) return;
+      loading.remove();
+
+      if (response && response.frameable) {
+        const iframe = document.createElement('iframe');
+        iframe.sandbox = 'allow-scripts allow-same-origin allow-forms allow-popups';
+        iframe.src = url;
+        body.appendChild(iframe);
+      } else {
+        this._renderIframeFallback(body, url);
+      }
+    });
+  }
+
+  _renderIframeFallback(body, url) {
+    const fallback = document.createElement('div');
+    fallback.className = 'iframe-fallback';
+
+    const icon = document.createElement('img');
+    icon.src = chrome.runtime.getURL('assets/meerkat/sad-full.png');
+    icon.alt = '';
+
+    const msg = document.createElement('p');
+    msg.textContent = "This site won't let Peekat show it in here.";
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.textContent = 'Open in New Tab';
+    openBtn.addEventListener('click', () => window.open(url, '_blank', 'noopener,noreferrer'));
+
+    fallback.appendChild(icon);
+    fallback.appendChild(msg);
+    fallback.appendChild(openBtn);
+    body.appendChild(fallback);
   }
 
   closeSearchDrawer() {

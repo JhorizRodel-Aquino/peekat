@@ -95,6 +95,30 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 
+  if (request.action === 'checkFrameable') {
+    // Preflight before the drawer commits to an iframe -- a content-script
+    // fetch would be CORS-limited by the host page's origin, but the
+    // background service worker has host_permissions for <all_urls> and can
+    // read the real response headers cross-origin. Sites that forbid framing
+    // (X-Frame-Options: deny/sameorigin, or a CSP frame-ancestors that
+    // doesn't allow us) get caught here so the drawer can show the "can't
+    // preview this" fallback instead of a blank iframe.
+    fetch(request.url, { method: 'GET' })
+      .then(r => {
+        const xfo = (r.headers.get('x-frame-options') || '').toLowerCase();
+        const csp = (r.headers.get('content-security-policy') || '').toLowerCase();
+        const blocked = xfo.includes('deny') || xfo.includes('sameorigin') ||
+          (csp.includes('frame-ancestors') && !csp.includes('frame-ancestors *'));
+        sendResponse({ frameable: !blocked });
+      })
+      .catch(err => {
+        console.error('[Background] checkFrameable failed:', err);
+        sendResponse({ frameable: false });
+      });
+
+    return true;
+  }
+
   if (request.action === 'webSearch') {
     // "Web Search" -- a classic, un-reasoned list of results (title/url/
     // content snippet), no LLM pass on top. Distinct from fetchVerdict:
