@@ -644,10 +644,21 @@ setTimeout(() => {
   function checkForRemount(node) {
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     if (!window.mascot.reapplyHighlightIfKnown) return;
+    // Resolve every raw match up to its canonical findContentAncestor()
+    // boundary -- same as the initial-flagging path -- instead of treating
+    // each raw AGGREGATION_SELECTORS hit as its own candidate. Without this,
+    // a comment's own internal sub-elements (e.g. Reddit's "comment-body-hl"/
+    // "comment-action-row-hl" wrapper divs, which match purely because
+    // "comment" is in their CSS-module class name, not because they're a
+    // separate item) get independently fingerprint-checked and can pick up
+    // the border themselves -- spreading it onto content that was never
+    // actually scored. The Set naturally collapses every raw match within
+    // the same item down to one shared candidate.
     const candidates = new Set();
-    if (isDistinctItemTag(node) || node.matches(AGGREGATION_SELECTORS)) candidates.add(node);
+    const consider = (el) => candidates.add(findContentAncestor(el) || el);
+    if (isDistinctItemTag(node) || node.matches(AGGREGATION_SELECTORS)) consider(node);
     node.querySelectorAll('*').forEach(el => {
-      if (isDistinctItemTag(el) || el.matches(AGGREGATION_SELECTORS)) candidates.add(el);
+      if (isDistinctItemTag(el) || el.matches(AGGREGATION_SELECTORS)) consider(el);
     });
     candidates.forEach(el => {
       if (window.mascot.reapplyHighlightIfKnown(el)) alertedOrPendingTargets.add(el);

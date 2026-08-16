@@ -718,7 +718,11 @@ class Mascot {
           box-shadow: -4px 0 16px rgba(0, 0, 0, 0.15);
           transform: translateX(100%);
           transition: transform 0.3s ease;
-          z-index: 1000000;
+          /* Above the modal backdrop (1000000) on purpose -- otherwise the
+             modal's own backdrop-filter blur (which samples everything
+             painted behind it in the stacking order) washes out the drawer
+             too whenever both are open at once. */
+          z-index: 1000001;
           display: flex;
           flex-direction: column;
           font-family: 'Anek Tamil', sans-serif;
@@ -941,6 +945,7 @@ class Mascot {
     loading.textContent = 'Searching...';
     body.appendChild(loading);
     this.drawerShadow.getElementById('sg-drawer').classList.add('open');
+    this._syncModalDrawerLayout(true);
 
     chrome.runtime.sendMessage({ action: 'webSearch', query }, (response) => {
       this.showSearchDrawer(response && Array.isArray(response.results) ? response.results : []);
@@ -999,6 +1004,8 @@ class Mascot {
     const body = this.drawerShadow.getElementById('sg-drawer-body');
     body.classList.add('iframe-mode');
     body.innerHTML = '';
+    this.drawerShadow.getElementById('sg-drawer').classList.add('open'); // may be closed if opened straight from a reference link, not the search flow
+    this._syncModalDrawerLayout(true);
 
     const backBar = document.createElement('div');
     backBar.className = 'iframe-backbar';
@@ -1055,6 +1062,17 @@ class Mascot {
 
   closeSearchDrawer() {
     this.drawerShadow.getElementById('sg-drawer').classList.remove('open');
+    this._syncModalDrawerLayout(false);
+  }
+
+  // Keeps the modal out from behind the drawer's blur-free stacking layer --
+  // shifts it into the space left of the drawer while both are open, back to
+  // dead-center once the drawer closes. No-op-looking when the modal isn't
+  // actually active, since the class only has a visual effect while
+  // #social-guard-modal.active is showing it at all.
+  _syncModalDrawerLayout(drawerOpen) {
+    const modalBox = this.modalShadow.querySelector('.modal');
+    if (modalBox) modalBox.classList.toggle('sg-drawer-open', drawerOpen);
   }
 
   // ==========================================================================
@@ -1581,6 +1599,14 @@ class Mascot {
             display: flex;
             flex-direction: column;
             font-family: 'Anek Tamil', sans-serif;
+            transition: left 0.3s ease;
+        }
+        /* Recenters within the space left of the drawer (340px, matches the
+           drawer's own width) instead of the full viewport, so opening a
+           reference link's drawer while the modal is up slides the modal
+           over to make room instead of the drawer landing on top of it. */
+        .modal.sg-drawer-open {
+            left: calc((100% - 340px) / 2);
         }
         .modal-header {
             flex-shrink: 0;
@@ -1770,11 +1796,17 @@ class Mascot {
       const item = document.createElement('li');
       const link = document.createElement('a');
       link.href = ref.url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
       link.textContent = ref.title || ref.url;
       link.style.cssText = 'color:#173B6C; text-decoration:underline;';
-      link.addEventListener('click', (e) => e.stopPropagation());
+      // Same pattern as the search drawer's result cards: load it in the
+      // drawer instead of leaving the page, falling back to a new tab (via
+      // showResultIframe's own frameable check) when the source refuses to
+      // be framed.
+      link.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.showResultIframe(ref.url);
+      });
       item.appendChild(link);
       list.appendChild(item);
     });
@@ -2182,7 +2214,15 @@ class Mascot {
   // today's bug, never worse; a false positive would need two genuinely
   // different posts sharing 200+ identical characters, vanishingly rare.
   fingerprintFor(element) {
-    return (element.textContent || '').trim().slice(0, 200);
+    // Whitespace collapsed before slicing -- sites like Reddit front-load an
+    // element's textContent with a whitespace-padded username/timestamp
+    // header (hidden icon labels, spacing between badges) that alone can eat
+    // the entire 200-char budget before ever reaching real body text,
+    // making two totally different comments posted around the same time
+    // collide on an identical-looking fingerprint. Collapsing runs of
+    // whitespace to one space shrinks that header to its real length,
+    // leaving the budget for what actually distinguishes the content.
+    return (element.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   }
 
   // Marks the flagged element on the host page and remembers its verdict so
