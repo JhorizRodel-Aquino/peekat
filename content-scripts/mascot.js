@@ -1781,7 +1781,11 @@ class Mascot {
   // Opens Google's reverse image search for the flagged image in a new tab
   // so the user can verify the AI-generated claim themselves -- no-op if
   // this alert has no associated image (e.g. text-only detections, or a
-  // selection analysis).
+  // selection analysis). Deliberately a new tab, not an iframe: Google's
+  // results page frame-busts (and would be blocked by X-Frame-Options even
+  // if it didn't) -- embedding a search engine's own results page just isn't
+  // a workable pattern, unlike Web Search above which renders results in our
+  // own panel from a plain API call.
   _appendReverseImageSearchButton(contentEl) {
     if (!this.currentImageUrl) return;
     const btn = document.createElement('button');
